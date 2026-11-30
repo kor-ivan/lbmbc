@@ -128,7 +128,8 @@ void LBclient::setlbHost(const QString host, const QString filename, const QStri
             int m_parity;
             int m_stopBits;
             if (pyaml->getRtuSettings(m_addr, m_baudRate, m_dataBits, m_parity, m_stopBits)){
-                if (!(lbDevice->connectionParameter(QModbusDevice::SerialBaudRateParameter) == m_baudRate &&
+                if (!(lbAddr == m_addr &&
+                      lbDevice->connectionParameter(QModbusDevice::SerialBaudRateParameter) == m_baudRate &&
                       lbDevice->connectionParameter(QModbusDevice::SerialDataBitsParameter) == m_dataBits &&
                       lbDevice->connectionParameter(QModbusDevice::SerialParityParameter) == m_parity &&
                       lbDevice->connectionParameter(QModbusDevice::SerialStopBitsParameter) == m_stopBits)){
