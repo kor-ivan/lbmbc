@@ -44,7 +44,8 @@ void discover::execute(int ifindex) {
 
 void discover::executeRtu(const QList<ModbusRtuSettings> &rtuConfig, const int startAddr, const int endAddr, const int timeOut)
 {
-    if (startAddr >= endAddr || endAddr > 254 || timeOut < 100 || timeOut > 10000){
+    if (startAddr > endAddr || endAddr > 254 || timeOut < 100 || timeOut > 10000){
+        qDebug() << "Rtu address or timeout parametrs is not valid";
         emit discoverCompleted(lbDiscoverMap, SomeError, "Rtu address or timeout parametrs is not valid");
         this->deleteLater();
         return;
