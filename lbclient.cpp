@@ -77,6 +77,8 @@ bool LBclient::setTCPaddr(const QString addr, const int port, const QString ifac
     resetDevice();
 
     lbDevice = new lbModbusTcpClient(this);
+    connect(dynamic_cast<QModbusDevice*>(lbDevice), &QModbusDevice::errorOccurred,
+            this, &LBclient::isDeviceError);
     lbDevice->setNumberOfRetries(lbNumberOfRetries);
 
     lbhost = addr;
@@ -103,6 +105,8 @@ bool LBclient::setSerialAddr(const QString &portName, const int addr, int baudRa
     lbhost = portName;
     lbAddr = addr;
     lbDevice = new lbModbusRtuClient(this);
+    connect(dynamic_cast<QModbusDevice*>(lbDevice), &QModbusDevice::errorOccurred,
+            this, &LBclient::isDeviceError);
     lbDevice->setNumberOfRetries(lbNumberOfRetries);
 
     lbDevice->setConnectionParameter(QModbusDevice::SerialPortNameParameter, portName);
@@ -308,12 +312,19 @@ void LBclient::isConnected(QModbusDevice::State)
 
 void LBclient::SendRequest()
 {
-    if (lbDevice->state() == QModbusDevice::ConnectedState){
-        if (lbReply)
+    if (lbDevice && lbDevice->state() == QModbusDevice::ConnectedState){
+        if (lbReply){
+            lbReply->disconnect(this);
             lbReply->deleteLater();
+            lbReply = nullptr;
+        }
         printRequestDiag(*lbRequestIterator);
         lbReply = lbDevice->sendRawRequest(*lbRequestIterator,lbAddr);
         ++lbRequestIterator;
+        if (!lbReply) {
+            lbDevice->disconnectDevice();
+            return;
+        }
         connect(lbReply,SIGNAL(finished()), this, SLOT(isRequestFinish()));
     }
 }
@@ -642,6 +653,12 @@ void LBclient::isRequestFinish()
         }
         else if (lbReply->error()!=QModbusDevice::NoError) {
             // qDebug()<<"FAIL >>>>>> "<<lbhost<<lbReply->error()<<lbReply->errorString();
+            if (lbReply->error() == QModbusDevice::ConnectionError ||
+                lbDevice->error() == QModbusDevice::ConnectionError) {
+                lbDevice->disconnectDevice(); // Вызовет stateChanged(UnconnectedState) -> Stoping() -> lbDisconnect
+                return;
+            }
+
             if (lbConn != NotMaintainTCP){
                 lbDevice->setDeviceError("", QModbusDevice::NoError);
                 emit ExecuteFinished(lbReply->errorString(), lbReply->error());
@@ -667,6 +684,25 @@ void LBclient::isTimeout()
         SendRequest();
     }else
         Execute();
+}
+
+void LBclient::isDeviceError(QModbusDevice::Error error)
+{
+    qDebug() << "LBclient::isDeviceError" << error;
+    if (!lbDevice || error == QModbusDevice::NoError)
+        return;
+    if (error == QModbusDevice::ConnectionError || error == QModbusDevice::ConfigurationError) {
+        if (lbReply) {
+            lbReply->disconnect(this);
+            lbReply->deleteLater();
+            lbReply = nullptr;
+        }
+        if (lbDevice->state() != QModbusDevice::UnconnectedState) {
+            lbDevice->disconnectDevice();
+        } else {
+            Stoping();
+        }
+    }
 }
 
 void LBclient::setCustomTimeout(int newCustomTimeout)

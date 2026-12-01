@@ -99,6 +99,7 @@ private slots:
     void isConnected(QModbusDevice::State);
     void isRequestFinish();
     void isTimeout();
+    void isDeviceError(QModbusDevice::Error error);
 
 private:
     enum Tag {
