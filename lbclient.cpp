@@ -688,7 +688,6 @@ void LBclient::isTimeout()
 
 void LBclient::isDeviceError(QModbusDevice::Error error)
 {
-    qDebug() << "LBclient::isDeviceError" << error;
     if (!lbDevice || error == QModbusDevice::NoError)
         return;
     if (error == QModbusDevice::ConnectionError || error == QModbusDevice::ConfigurationError) {
