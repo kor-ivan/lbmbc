@@ -5,6 +5,7 @@
 #include <QModbusTcpClient>
 #include <QModbusRtuSerialClient>
 #include <QJsonParseError>
+#include <QVariant>
 
 
 //#include <QCoreApplication>
