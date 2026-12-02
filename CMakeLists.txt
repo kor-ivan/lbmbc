@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(lbmbc
-    VERSION 0.2.2
+    VERSION 0.2.3
     LANGUAGES CXX)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
