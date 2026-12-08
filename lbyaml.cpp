@@ -622,11 +622,12 @@ QString lbyaml::MacToIPv6(QString mac)
 
 QString lbyaml::getlbmac(const QJsonObject &kqbo)
 {
-    auto ikqbo = kqbo.find("slot-1");
-    if (ikqbo!=kqbo.end()){
-        ikqbo = ikqbo.value().toObject().find("macaddr");
-        if (ikqbo!=kqbo.end())
-            return ikqbo.value().toString();
+    const auto slotIt = kqbo.constFind("slot-1");
+    if (slotIt != kqbo.constEnd()) {
+        const QJsonObject slotObj = slotIt.value().toObject();
+        const auto macIt = slotObj.constFind("macaddr");
+        if (macIt != slotObj.constEnd())
+            return macIt.value().toString();
     }
     return "empty";
 }

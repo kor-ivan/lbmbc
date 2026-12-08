@@ -296,7 +296,7 @@ void lbprocess::localFinish(const QString &message, const QModbusDevice::Error e
                 i_lbscanMap = lbscanMap.begin();
                 QStringList ss = {"get", "sys.devtype", "sys.version"};
                 if (!scanVar.empty()){
-                    for (const auto &i : scanVar)
+                    for (const auto &i : std::as_const(scanVar))
                         ss<<i;
                 }
                 plbc->setQueryString(ss);

@@ -1,5 +1,5 @@
 #include "icmp6scanner.h"
-#include <QtConcurrent>
+#include <QtConcurrent/QtConcurrentRun>
 #ifdef Q_OS_WIN
 #include <iphlpapi.h>
 #include <ws2tcpip.h>
@@ -25,7 +25,8 @@ void Icmp6Scanner::sendMulticastRequest(const QNetworkInterface &iface, const QH
 
         sockaddr_in6 bindAddr = {};
         bindAddr.sin6_family = AF_INET6;
-        for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
+        const QList<QNetworkAddressEntry> addressEntries = iface.addressEntries();
+        for (const QNetworkAddressEntry& entry : addressEntries) {
             if (entry.ip().protocol() == QAbstractSocket::IPv6Protocol &&
                 entry.ip().isGlobal() == false) {
                 QHostAddress addr = entry.ip();

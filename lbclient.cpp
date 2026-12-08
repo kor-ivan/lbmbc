@@ -184,7 +184,8 @@ void LBclient::setQueryString(const QStringList qstr)
         queryString.clear();
     QStringList interqstr;
     for (const auto &i : qstr) {
-        for (const auto &j : lbyaml::expandVar(i))
+        const QStringList expanded = lbyaml::expandVar(i);
+        for (const auto &j : expanded)
             interqstr << j;
     }
     queryString.append(interqstr);
@@ -198,7 +199,8 @@ void LBclient::setQueryString(const std::initializer_list<QStringList> qstr_list
     for (const auto &qstr : qstr_list) {
         QStringList interqstr;
         for (const auto &i : qstr) {
-            for (const auto &j : lbyaml::expandVar(i))
+            const QStringList expanded = lbyaml::expandVar(i);
+            for (const auto &j : expanded)
                 interqstr << j;
         }
         queryString.append(qstr);
@@ -1024,9 +1026,10 @@ QByteArray LBclient::getJsonStr(QVector<QStringList> query)
 bool LBclient::islbRespondMore(const QModbusReply *reply)
 {
     quint8 tag, len;
-    tag = reply->result().values()[0];
-    len = reply->result().values()[1];
-    lberr = reply->result().values()[2];
+    const QModbusDataUnit unit = reply->result();
+    tag = unit.value(0);
+    len = unit.value(1);
+    lberr = unit.value(2);
     QString devmsg = lbDevice->getlbError(reply->rawResult(),len);
     lenCount += len;
     switch (tag) {
