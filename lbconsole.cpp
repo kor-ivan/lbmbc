@@ -2,6 +2,7 @@
 #include "lbconsole.h"
 #include "discover.h"
 #include "lbprocess.h"
+#include "lbtoolchain.h"
 #include <iostream>
 #include "mbclient.h"
 #include <QSerialPort>
@@ -15,7 +16,9 @@
 lbconsole::lbconsole(QCoreApplication *a)
     : QObject{a}, app(a)
 {
-    connect(this, &lbconsole::lbQuit, app, &QCoreApplication::quit, Qt::QueuedConnection);
+    connect(this, &lbconsole::lbQuit, app, [this]() {
+        QCoreApplication::exit(exitCode);
+    }, Qt::QueuedConnection);
 }
 
 lbconsole::~lbconsole()
@@ -55,6 +58,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("gethosts", "Outputs all PLC names and mac addresses specified in the Yaml file options --yaml");
     parser.addPositionalArgument("getvar", "Provides an analysis of Yaml variables in the host specified in the --host option");
     parser.addPositionalArgument("test", "Logic box test argument");
+    parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install, path, remove");
 
     QCommandLineOption hostOption({{"i","ip"},"IP address or host Modbus slave (Default: 127.0.0.1:502)","host:port",DefaultHost});
     parser.addOption(hostOption);
@@ -97,10 +101,20 @@ void lbconsole::implement()
     parser.addOption(lbDebugMaskOption);
     QCommandLineOption lbTest("test","Logic Box test option","");
     parser.addOption(lbTest);
+    QCommandLineOption tcFromOption("from", "Install the toolchain from a local archive", "path");
+    parser.addOption(tcFromOption);
+    QCommandLineOption tcUrlOption("url", "Download the toolchain archive from this URL", "url");
+    parser.addOption(tcUrlOption);
+    QCommandLineOption tcKeepOption("keep-archive", "Keep the downloaded archive after installation");
+    parser.addOption(tcKeepOption);
     parser.process(*app);
 
-    if (!parser.positionalArguments().isEmpty()){
-        if (parser.positionalArguments().contains("discover")){
+    const QStringList posArguments = parser.positionalArguments();
+    if (!posArguments.isEmpty()){
+        if (posArguments.first() == QLatin1String("toolchain")){
+            handleToolchain(parser, posArguments);
+            emit lbQuit();
+        }else if (parser.positionalArguments().contains("discover")){
             discover *lbd = new discover(this);
             connect(lbd, &discover::discoverCompleted, this,
                     [this] (const QMap<QString, discover::lbinfo>& DiscoverMap, const discover::discoverError error, const QString errorStr){
@@ -568,6 +582,88 @@ bool lbconsole::parseSerialArgs(const QCommandLineParser &parser, QString &portN
     return true;
 }
 
+
+void lbconsole::handleToolchain(const QCommandLineParser &parser, const QStringList &args)
+{
+    static const QStringList known = {
+        QStringLiteral("status"), QStringLiteral("install"),
+        QStringLiteral("path"),   QStringLiteral("remove")
+    };
+
+    const QString sub = args.size() > 1 ? args.at(1) : QStringLiteral("status");
+
+    if (!known.contains(sub)) {
+        qDebug().noquote() << "unknown toolchain subcommand:" << sub;
+        qDebug().noquote() << "usage: lbmbc toolchain [status|install|path|remove]";
+        exitCode = 1;
+        return;
+    }
+
+    if (sub == QLatin1String("install")) {
+        const QString from = parser.isSet("from") ? parser.value("from") : QString();
+        const QString url  = parser.isSet("url")  ? parser.value("url")  : QString();
+        const bool    keep = parser.isSet("keep-archive");
+
+        if (from.isEmpty() && url.isEmpty() && lbtoolchain::isInstalled()) {
+            qDebug().noquote() << "already installed:" << lbtoolchain::binDir();
+            return;
+        }
+
+        qDebug().noquote() << QStringLiteral("installing xtensa-esp-elf %1")
+                                  .arg(lbtoolchain::version());
+        QString err;
+        if (!lbtoolchain::install(from, url, keep, &err)) {
+            qDebug().noquote() << "error:" << err;
+            exitCode = 1;
+            return;
+        }
+        qDebug().noquote() << "installed:" << lbtoolchain::binDir();
+        return;
+    }
+
+    if (sub == QLatin1String("remove")) {
+        QString err;
+        if (!lbtoolchain::remove(&err)) {
+            qDebug().noquote() << "error:" << err;
+            exitCode = 1;
+            return;
+        }
+        qDebug().noquote() << "removed:" << lbtoolchain::installDir();
+        return;
+    }
+
+    if (sub == QLatin1String("path")) {
+        QString err;
+        const QString bin = lbtoolchain::resolve({}, &err);
+        if (bin.isEmpty()) {
+            qDebug().noquote() << "error:" << err;
+            exitCode = 1;
+            return;
+        }
+        qDebug().noquote() << bin;
+        return;
+    }
+
+    // status
+    const lbtoolchain::status st = lbtoolchain::verify();
+    qDebug().noquote() << "version  :" << lbtoolchain::version()
+                       << QStringLiteral("(gcc %1)").arg(lbtoolchain::gccNeed());
+    qDebug().noquote() << "cache    :" << lbtoolchain::cacheRoot();
+    qDebug().noquote() << "status   :" << (st.installed ? "installed" : "not installed");
+
+    if (st.installed) {
+        qDebug().noquote() << "gcc      :" << st.gccVersion;
+        qDebug().noquote() << "bin      :" << st.binDir;
+    } else {
+        if (!st.error.isEmpty())
+            qDebug().noquote() << "detail   :" << st.error;
+
+        QString err;
+        const QString bin = lbtoolchain::resolve({}, &err);
+        if (!bin.isEmpty())
+            qDebug().noquote() << "found    :" << bin << "(not the pinned version)";
+    }
+}
 
 void lbconsole::printOta(const QString &lbhost, const QStringList &result, const QString &message, const QModbusDevice::Error error)
 {

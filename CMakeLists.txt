@@ -30,6 +30,7 @@ add_library(lbmbc_lib SHARED
   discover.h discover.cpp
   lbconsole.h lbconsole.cpp
   lbprocess.h lbprocess.cpp
+  lbtoolchain.h lbtoolchain.cpp
   version.h.in
   lbmbc_global.h
   firmwarepackage.h firmwarepackage.cpp
@@ -104,6 +105,22 @@ add_custom_target(lbmbc_version_check ALL
 if(PROJECT_IS_TOP_LEVEL OR BUILD_LBMBC_EXE)
     add_executable(lbmbc main.cpp)
     target_link_libraries(lbmbc PRIVATE lbmbc_lib)
+
+    # Qt Creator задаёт QT_PLUGIN_PATH при запуске из IDE, но при запуске
+    # lbmbc.exe напрямую из каталога сборки Qt ищет плагины только рядом
+    # с исполняемым файлом. Копируем TLS-бэкенд, иначе не работает
+    # `lbmbc toolchain install` (QNetworkAccessManager).
+    if(WIN32 AND QT_VERSION_MAJOR EQUAL 6)
+        set(_qt_tls_plugins "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/tls")
+        if(EXISTS "${_qt_tls_plugins}")
+            add_custom_command(TARGET lbmbc POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${_qt_tls_plugins}"
+                    "$<TARGET_FILE_DIR:lbmbc>/tls"
+                COMMENT "Copying Qt TLS plugins next to lbmbc.exe"
+                VERBATIM)
+        endif()
+    endif()
 
     # Страховка для Multi-config (Visual Studio/Xcode): отключаем сборку lbmbc при выборе Debug
     set_target_properties(lbmbc PROPERTIES

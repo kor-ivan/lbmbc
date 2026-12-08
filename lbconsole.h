@@ -36,6 +36,7 @@ private:
     QCoreApplication* app = nullptr;
 
     int prc_old;
+    int exitCode = 0;
     // void stop();
     void setlbAddr(const QCommandLineParser &parser, LBclient* lbc,
                    const QCommandLineOption &lbhostOption,
@@ -50,6 +51,7 @@ private:
     QStringList wrapText(QString text, int width);
     QString formatList(const QList<QStringList> &list);
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
+    void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
 
     template <typename T>
     bool configureSerial(T *client, const QCommandLineParser &parser){
