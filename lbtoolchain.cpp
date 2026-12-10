@@ -1,11 +1,8 @@
 #include "lbtoolchain.h"
 
-#include <cstdio>
-
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -18,13 +15,8 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTimer>
 #include <QUrl>
-
-#ifdef Q_OS_WIN
-#  include <io.h>
-#else
-#  include <unistd.h>
-#endif
 
 namespace {
 
@@ -51,33 +43,19 @@ inline QString tcGccNeed() { return QStringLiteral("13.2.0"); }
 constexpr qint64 tcArchiveSize  = 269831985;   // 257 МиБ
 constexpr qint64 tcUnpackedSize = 889452356;   // 848 МиБ
 
+// Размер порции при чтении локального архива: не блокируем цикл событий
+// дольше, чем на несколько миллисекунд.
+constexpr qint64 tcHashChunk = 4 * 1024 * 1024;
+
 inline QString kArch()
 {
     return QStringLiteral("xtensa-esp32s3-elf");
 }
 
-// --- состояние ----------------------------------------------------------
-
-// Функция вместо глобального объекта: избегаем статической инициализации
-// и предупреждения clazy-non-pod-global-static.
-lbtoolchain::progress_fn &progressHook()
-{
-    static lbtoolchain::progress_fn hook;
-    return hook;
-}
-
-bool &quietFlag()
-{
-    static bool quiet = false;
-    return quiet;
-}
-
 #ifdef Q_OS_WIN
 constexpr QChar kPathSep = QLatin1Char(';');
-inline bool isTty(FILE *f) { return _isatty(_fileno(f)) != 0; }
 #else
 constexpr QChar kPathSep = QLatin1Char(':');
-inline bool isTty(FILE *f) { return ::isatty(fileno(f)) != 0; }
 #endif
 
 QString exeSuffix()
@@ -87,129 +65,6 @@ QString exeSuffix()
 #else
     return QString();
 #endif
-}
-
-void reportProgress(qint64 received, qint64 total)
-{
-    if (progressHook()) {
-        progressHook()(received, total);
-        return;
-    }
-    if (quietFlag() || !isTty(stderr))
-        return;
-
-    if (total > 0) {
-        const int pct = static_cast<int>(received * 100 / total);
-        std::fprintf(stderr, "\r  %3d%%  %lld / %lld MiB",
-                     pct,
-                     static_cast<long long>(received >> 20),
-                     static_cast<long long>(total >> 20));
-    } else {
-        std::fprintf(stderr, "\r  %lld MiB",
-                     static_cast<long long>(received >> 20));
-    }
-    std::fflush(stderr);
-}
-
-void finishProgressLine()
-{
-    if (!progressHook() && !quietFlag() && isTty(stderr))
-        std::fprintf(stderr, "\n");
-}
-
-// --- вспомогательное ----------------------------------------------------
-
-QString fileSha256(const QString &path)
-{
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly))
-        return QString();
-
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (!hash.addData(&f))
-        return QString();
-
-    return QString::fromLatin1(hash.result().toHex());
-}
-
-bool downloadFile(const QUrl &url, const QString &dest, QString *err)
-{
-    QNetworkAccessManager nam;
-    QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                     QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("lbmbc"));
-    req.setTransferTimeout(60000);
-
-    QNetworkReply *reply = nam.get(req);
-
-    QFile out(dest);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (err)
-            *err = QStringLiteral("cannot create %1: %2").arg(dest, out.errorString());
-        reply->abort();
-        reply->deleteLater();
-        return false;
-    }
-
-    QEventLoop loop;
-    QObject::connect(reply, &QNetworkReply::readyRead, &loop,
-                     [&]() { out.write(reply->readAll()); });
-    QObject::connect(reply, &QNetworkReply::downloadProgress, &loop,
-                     [](qint64 received, qint64 total) {
-                         reportProgress(received, total);
-                     });
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    loop.exec();
-
-    out.write(reply->readAll());
-    out.close();
-    finishProgressLine();
-
-    const bool ok = (reply->error() == QNetworkReply::NoError);
-    if (!ok) {
-        if (err) {
-            *err = QStringLiteral("download failed: %1").arg(reply->errorString());
-            if (reply->error() == QNetworkReply::SslHandshakeFailedError)
-                *err += QStringLiteral(" (no Qt TLS backend: make sure the Qt 'tls' "
-                                       "plugins are deployed or set QT_PLUGIN_PATH)");
-        }
-        QFile::remove(dest);
-    }
-    reply->deleteLater();
-    return ok;
-}
-
-bool unpackZip(const QString &archive, const QString &dest, QString *err)
-{
-    if (!QDir().mkpath(dest)) {
-        if (err)
-            *err = QStringLiteral("cannot create %1").arg(dest);
-        return false;
-    }
-
-    QProcess p;
-    p.setProgram(QStringLiteral("tar"));
-    p.setArguments({QStringLiteral("-xf"),
-                    QDir::toNativeSeparators(archive),
-                    QStringLiteral("-C"),
-                    QDir::toNativeSeparators(dest)});
-    p.start();
-
-    if (!p.waitForStarted(15000)) {
-        if (err)
-            *err = QStringLiteral("cannot start tar: %1").arg(p.errorString());
-        return false;
-    }
-    p.waitForFinished(-1);
-
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
-        const QString se = QString::fromLocal8Bit(p.readAllStandardError()).trimmed();
-        if (err)
-            *err = QStringLiteral("tar failed (%1): %2").arg(p.exitCode()).arg(se);
-        return false;
-    }
-    return true;
 }
 
 // Возвращает bin-каталог, если в нём есть компилятор.
@@ -237,6 +92,25 @@ QString normalizeBin(const QString &dir)
 }
 
 } // namespace
+
+// --- жизненный цикл -----------------------------------------------------
+
+lbtoolchain::lbtoolchain(QObject *parent)
+    : QObject(parent)
+{
+    qRegisterMetaType<lbtoolchain::status>();
+}
+
+lbtoolchain::~lbtoolchain()
+{
+    cleanInstallArtifacts();
+    delete m_hash;
+}
+
+bool lbtoolchain::isBusy() const
+{
+    return m_operation != Operation::None;
+}
 
 // --- публичное API ------------------------------------------------------
 
@@ -283,218 +157,12 @@ QString lbtoolchain::gccPath(const QString &bin, const QString &arch)
     return bin + QLatin1Char('/') + arch + QStringLiteral("-gcc") + exeSuffix();
 }
 
-QString lbtoolchain::runGccVersion(const QString &bin, const QString &arch)
-{
-    const QString gcc = gccPath(bin, arch);
-    if (!QFileInfo::exists(gcc))
-        return QString();
-
-    QProcess p;
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("PATH"),
-               QDir::toNativeSeparators(bin) + kPathSep
-                   + env.value(QStringLiteral("PATH")));
-    p.setProcessEnvironment(env);
-    p.setProgram(gcc);
-    p.setArguments({QStringLiteral("--version")});
-    p.start();
-
-    if (!p.waitForFinished(20000)) {
-        p.kill();
-        return QString();
-    }
-    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0)
-        return QString();
-
-    return QString::fromLocal8Bit(p.readAllStandardOutput()).trimmed();
-}
-
-lbtoolchain::status lbtoolchain::verify()
-{
-    status st;
-    st.version = tcVersion();
-    st.binDir  = binDir();
-
-    const QString gcc = gccPath(st.binDir, kArch());
-    if (!QFileInfo::exists(gcc)) {
-        st.error = QStringLiteral("not installed: %1").arg(gcc);
-        return st;
-    }
-
-    const QString out = runGccVersion(st.binDir, kArch());
-    if (out.isEmpty()) {
-        st.error = QStringLiteral("cannot run %1").arg(gcc);
-        return st;
-    }
-
-    static const QRegularExpression re(QStringLiteral("\\)\\s+(\\d+(?:\\.\\d+)+)"));
-    const QRegularExpressionMatch m = re.match(out);
-    st.gccVersion = m.hasMatch() ? m.captured(1) : QString();
-
-    if (st.gccVersion.isEmpty()) {
-        st.error = QStringLiteral("cannot parse gcc version from: %1")
-                       .arg(out.section(QLatin1Char('\n'), 0, 0));
-        return st;
-    }
-    if (st.gccVersion != tcGccNeed()) {
-        st.error = QStringLiteral("wrong gcc version: %1 (expected %2)")
-                       .arg(st.gccVersion, tcGccNeed());
-        return st;
-    }
-
-    st.installed = true;
-    return st;
-}
-
 bool lbtoolchain::isInstalled()
 {
-    return verify().installed;
-}
-
-bool lbtoolchain::install(const QString &fromFile, const QString &url,
-                          bool keepArchive, QString *err)
-{
-#ifndef Q_OS_WIN
-    Q_UNUSED(fromFile);
-    Q_UNUSED(url);
-    Q_UNUSED(keepArchive);
-    if (err)
-        *err = QStringLiteral("toolchain install is implemented for Windows only");
-    return false;
-#else
-    const auto fail = [err](const QString &m) {
-        if (err)
-            *err = m;
-        return false;
-    };
-
-    if (fromFile.isEmpty() && url.isEmpty() && isInstalled())
-        return true;
-
-    const QString dir = installDir();
-    const QString tmp = dir + QStringLiteral(".tmp");
-    const QString zip = archivePath();
-
-    if (!QDir().mkpath(cacheRoot()))
-        return fail(QStringLiteral("cannot create %1").arg(cacheRoot()));
-
-    const QStorageInfo si(cacheRoot());
-    const qint64 need = tcArchiveSize + tcUnpackedSize + (64LL << 20);
-    if (si.isValid() && si.bytesAvailable() >= 0 && si.bytesAvailable() < need)
-        return fail(QStringLiteral("not enough disk space in %1: need %2 MiB, have %3 MiB")
-                        .arg(cacheRoot())
-                        .arg(need >> 20)
-                        .arg(si.bytesAvailable() >> 20));
-
-    // остатки прошлой попытки
-    QDir(tmp).removeRecursively();
-    QFile::remove(zip);
-    QFile::remove(zip + QStringLiteral(".part"));
-
-    // архив: локальный или скачанный
-    bool downloaded = false;
-    QString archive = fromFile;
-
-    if (archive.isEmpty()) {
-        archive = zip + QStringLiteral(".part");
-        if (!downloadFile(QUrl(url.isEmpty() ? tcUrl() : url), archive, err))
-            return false;
-        downloaded = true;
-    } else if (!QFileInfo::exists(archive)) {
-        return fail(QStringLiteral("archive not found: %1").arg(archive));
-    }
-
-    // контрольная сумма
-    const QString got = fileSha256(archive);
-    if (got.compare(tcSha256(), Qt::CaseInsensitive) != 0) {
-        if (downloaded)
-            QFile::remove(archive);
-        return fail(QStringLiteral("sha256 mismatch: expected %1, got %2")
-                        .arg(tcSha256(), got));
-    }
-
-    // распаковка
-    if (!unpackZip(archive, tmp, err)) {
-        QDir(tmp).removeRecursively();
-        if (downloaded)
-            QFile::remove(archive);
-        return false;
-    }
-
-    // проверка раскладки
-    const QString tmpBin = tmp + QLatin1Char('/') + tcRootDir() + QStringLiteral("/bin");
-    if (!QFileInfo::exists(gccPath(tmpBin, kArch()))) {
-        QDir(tmp).removeRecursively();
-        if (downloaded)
-            QFile::remove(archive);
-        return fail(QStringLiteral("unexpected archive layout, no %1")
-                        .arg(gccPath(tmpBin, kArch())));
-    }
-
-    // проверка версии
-    const QString verOut = runGccVersion(tmpBin, kArch());
-    if (!verOut.contains(tcGccNeed())) {
-        QDir(tmp).removeRecursively();
-        if (downloaded)
-            QFile::remove(archive);
-        return fail(QStringLiteral("unexpected gcc version: %1")
-                        .arg(verOut.section(QLatin1Char('\n'), 0, 0)));
-    }
-
-    // маркер
-    QJsonObject mark;
-    mark.insert(QStringLiteral("version"), tcVersion());
-    mark.insert(QStringLiteral("sha256"), tcSha256());
-    mark.insert(QStringLiteral("gcc"), tcGccNeed());
-    mark.insert(QStringLiteral("installedAt"),
-                QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-
-    QFile mf(tmp + QStringLiteral("/.installed.json"));
-    if (mf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        mf.write(QJsonDocument(mark).toJson(QJsonDocument::Indented));
-        mf.close();
-    }
-
-    // финальное перемещение
-    if (QDir(dir).exists())
-        QDir(dir).removeRecursively();
-    if (!QDir().rename(tmp, dir))
-        return fail(QStringLiteral("cannot rename %1 to %2").arg(tmp, dir));
-
-    // архив больше не нужен
-    if (keepArchive) {
-        if (downloaded)
-            QFile::rename(archive, zip);
-    } else {
-        if (downloaded)
-            QFile::remove(archive);
-        QFile::remove(zip);
-    }
-
-    return true;
-#endif
-}
-
-bool lbtoolchain::remove(QString *err)
-{
-    const QString dir = installDir();
-    if (QDir(dir).exists() && !QDir(dir).removeRecursively()) {
-        if (err)
-            *err = QStringLiteral("cannot remove %1").arg(dir);
-        return false;
-    }
-
-    // Убираем опустевший каталог toolchains, но не .../lbmbc целиком:
-    // это AppConfigLocation приложения, там лежат его настройки.
-    QDir root(cacheRoot());
-    if (root.exists()) {
-        const QStringList left = root.entryList(QDir::AllEntries | QDir::NoDotAndDotDot
-                                                | QDir::Hidden | QDir::System);
-        if (left.isEmpty())
-            root.rmdir(cacheRoot());
-    }
-
-    return true;
+    // Дешёвая проверка: маркер + наличие компилятора.
+    // Строгая проверка версии — это verify().
+    return QFileInfo::exists(installDir() + QStringLiteral("/.installed.json"))
+           && QFileInfo::exists(gccPath(binDir(), kArch()));
 }
 
 QString lbtoolchain::resolve(const QString &explicitDir, QString *err)
@@ -549,12 +217,545 @@ QString lbtoolchain::resolve(const QString &explicitDir, QString *err)
     return QString();
 }
 
-void lbtoolchain::setProgress(progress_fn fn)
+// --- установка ----------------------------------------------------------
+
+void lbtoolchain::install(const lbtoolchain::request &req)
 {
-    progressHook() = std::move(fn);
+    if (m_operation != Operation::None) {
+        QTimer::singleShot(0, this, [this]() {
+            emit isInstallFinished(false, QStringLiteral("toolchain is busy"));
+        });
+        return;
+    }
+
+#ifndef Q_OS_WIN
+    QTimer::singleShot(0, this, [this]() {
+        emit isInstallFinished(false,
+            QStringLiteral("toolchain install is implemented for Windows only"));
+    });
+    return;
+#else
+    m_request         = req;
+    m_operation       = Operation::Install;
+    m_step            = ProcessStep::None;
+    m_downloaded      = false;
+    m_processReported = false;
+
+    m_dir = installDir();
+    m_tmp = m_dir + QStringLiteral(".tmp");
+    m_zip = archivePath();
+
+    emit stageChanged(Stage::Checking);
+
+    if (req.fromFile.isEmpty() && req.url.isEmpty() && isInstalled()) {
+        QTimer::singleShot(0, this, [this]() {
+            m_operation = Operation::None;
+            emit stageChanged(Stage::Done);
+            emit isInstallFinished(true, QString());
+        });
+        return;
+    }
+
+    if (!QDir().mkpath(cacheRoot())) {
+        const QString msg = QStringLiteral("cannot create %1").arg(cacheRoot());
+        QTimer::singleShot(0, this, [this, msg]() { installFailed(msg); });
+        return;
+    }
+
+    const QStorageInfo si(cacheRoot());
+    const qint64 need = tcArchiveSize + tcUnpackedSize + (64LL << 20);
+    if (si.isValid() && si.bytesAvailable() >= 0 && si.bytesAvailable() < need) {
+        const QString msg =
+            QStringLiteral("not enough disk space in %1: need %2 MiB, have %3 MiB")
+                .arg(cacheRoot())
+                .arg(need >> 20)
+                .arg(si.bytesAvailable() >> 20);
+        QTimer::singleShot(0, this, [this, msg]() { installFailed(msg); });
+        return;
+    }
+
+    // остатки прошлой попытки; источник --from не трогаем
+    QDir(m_tmp).removeRecursively();
+    QFile::remove(m_zip + QStringLiteral(".part"));
+
+    if (req.fromFile.isEmpty()) {
+        QFile::remove(m_zip);
+        startDownload();
+        return;
+    }
+
+    if (!QFileInfo::exists(req.fromFile)) {
+        const QString msg = QStringLiteral("archive not found: %1").arg(req.fromFile);
+        QTimer::singleShot(0, this, [this, msg]() { installFailed(msg); });
+        return;
+    }
+
+    startLocalHash();
+#endif
 }
 
-void lbtoolchain::setQuiet(bool quiet)
+void lbtoolchain::startDownload()
 {
-    quietFlag() = quiet;
+    emit stageChanged(Stage::Downloading);
+
+    if (!m_nam)
+        m_nam = new QNetworkAccessManager(this);
+    if (!m_hash)
+        m_hash = new QCryptographicHash(QCryptographicHash::Sha256);
+    m_hash->reset();
+
+    m_archive = m_zip + QStringLiteral(".part");
+    m_downloadFile = new QFile(m_archive);
+    if (!m_downloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        const QString msg = QStringLiteral("cannot create %1: %2")
+                                .arg(m_archive, m_downloadFile->errorString());
+        QTimer::singleShot(0, this, [this, msg]() { installFailed(msg); });
+        return;
+    }
+
+    QNetworkRequest request{QUrl(m_request.url.isEmpty() ? tcUrl() : m_request.url)};
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("lbmbc"));
+    request.setTransferTimeout(60000);
+
+    m_reply = m_nam->get(request);
+    connect(m_reply, &QNetworkReply::readyRead,
+            this, &lbtoolchain::onDownloadReadyRead);
+    connect(m_reply, &QNetworkReply::downloadProgress,
+            this, &lbtoolchain::progress);
+    connect(m_reply, &QNetworkReply::finished,
+            this, &lbtoolchain::onDownloadFinished);
+}
+
+void lbtoolchain::onDownloadReadyRead()
+{
+    if (!m_reply || !m_downloadFile)
+        return;
+
+    const QByteArray data = m_reply->readAll();
+    if (data.isEmpty())
+        return;
+
+    if (m_downloadFile->write(data) != data.size()) {
+        const QString msg = QStringLiteral("cannot write %1: %2")
+                                .arg(m_archive, m_downloadFile->errorString());
+        installFailed(msg);
+        return;
+    }
+    if (m_hash)
+        m_hash->addData(data);
+}
+
+void lbtoolchain::onDownloadFinished()
+{
+    if (!m_reply)
+        return;
+
+    QNetworkReply *reply = m_reply;
+    m_reply = nullptr;
+
+    if (reply->error() == QNetworkReply::NoError) {
+        const QByteArray tail = reply->readAll();
+        if (m_downloadFile && !tail.isEmpty()) {
+            m_downloadFile->write(tail);
+            if (m_hash)
+                m_hash->addData(tail);
+        }
+    }
+    if (m_downloadFile) {
+        m_downloadFile->close();
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+    }
+
+    const QNetworkReply::NetworkError netError = reply->error();
+    const QString errorString = reply->errorString();
+    reply->deleteLater();
+
+    if (netError != QNetworkReply::NoError) {
+        QString msg = QStringLiteral("download failed: %1").arg(errorString);
+        if (netError == QNetworkReply::SslHandshakeFailedError)
+            msg += QStringLiteral(" (no Qt TLS backend: make sure the Qt 'tls' "
+                                  "plugins are deployed or set QT_PLUGIN_PATH)");
+        installFailed(msg);
+        return;
+    }
+
+    const QString got = m_hash
+                            ? QString::fromLatin1(m_hash->result().toHex())
+                            : QString();
+    if (got.compare(tcSha256(), Qt::CaseInsensitive) != 0) {
+        // m_archive указывает на .part, помечаем как скачанный, чтобы
+        // cleanInstallArtifacts() удалил недокачанный файл.
+        m_downloaded = true;
+        installFailed(QStringLiteral("sha256 mismatch: expected %1, got %2")
+                          .arg(tcSha256(), got));
+        return;
+    }
+
+    m_downloaded = true;
+    emit stageChanged(Stage::Unpacking);
+    startUnpacking();
+}
+
+void lbtoolchain::startLocalHash()
+{
+    emit stageChanged(Stage::Hashing);
+
+    if (!m_hash)
+        m_hash = new QCryptographicHash(QCryptographicHash::Sha256);
+    m_hash->reset();
+
+    m_archive = m_request.fromFile;
+    m_hashFile = new QFile(m_archive);
+    if (!m_hashFile->open(QIODevice::ReadOnly)) {
+        const QString msg = QStringLiteral("cannot open %1: %2")
+                                .arg(m_archive, m_hashFile->errorString());
+        QTimer::singleShot(0, this, [this, msg]() { installFailed(msg); });
+        return;
+    }
+
+    QTimer::singleShot(0, this, &lbtoolchain::onHashStep);
+}
+
+void lbtoolchain::onHashStep()
+{
+    if (!m_hashFile || !m_hash)
+        return;
+
+    const qint64 total = m_hashFile->size();
+    const QByteArray chunk = m_hashFile->read(tcHashChunk);
+
+    if (!chunk.isEmpty()) {
+        m_hash->addData(chunk);
+        emit progress(m_hashFile->pos(), total);
+        QTimer::singleShot(0, this, &lbtoolchain::onHashStep);
+        return;
+    }
+
+    const bool readError = m_hashFile->error() != QFileDevice::NoError;
+    const QString readErrorString = m_hashFile->errorString();
+    m_hashFile->close();
+    delete m_hashFile;
+    m_hashFile = nullptr;
+
+    if (readError) {
+        installFailed(QStringLiteral("cannot read %1: %2")
+                          .arg(m_archive, readErrorString));
+        return;
+    }
+
+    const QString got = QString::fromLatin1(m_hash->result().toHex());
+    if (got.compare(tcSha256(), Qt::CaseInsensitive) != 0) {
+        installFailed(QStringLiteral("sha256 mismatch: expected %1, got %2")
+                          .arg(tcSha256(), got));
+        return;
+    }
+
+    emit stageChanged(Stage::Unpacking);
+    startUnpacking();
+}
+
+void lbtoolchain::startUnpacking()
+{
+    if (!QDir().mkpath(m_tmp)) {
+        installFailed(QStringLiteral("cannot create %1").arg(m_tmp));
+        return;
+    }
+
+    startProcess(ProcessStep::Unpack,
+                 QStringLiteral("tar"),
+                 {QStringLiteral("-xf"),
+                  QDir::toNativeSeparators(m_archive),
+                  QStringLiteral("-C"),
+                  QDir::toNativeSeparators(m_tmp)});
+}
+
+void lbtoolchain::startProcess(ProcessStep step, const QString &program,
+                               const QStringList &args, const QString &pathPrefix)
+{
+    m_step = step;
+    m_processReported = false;
+
+    if (!m_process) {
+        m_process = new QProcess(this);
+        connect(m_process, &QProcess::finished,
+                this, &lbtoolchain::onProcessFinished);
+        connect(m_process, &QProcess::errorOccurred,
+                this, &lbtoolchain::onProcessError);
+    }
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (!pathPrefix.isEmpty()) {
+        env.insert(QStringLiteral("PATH"),
+                   QDir::toNativeSeparators(pathPrefix) + kPathSep
+                       + env.value(QStringLiteral("PATH")));
+    }
+    m_process->setProcessEnvironment(env);
+    m_process->setProgram(program);
+    m_process->setArguments(args);
+    m_process->start();
+}
+
+void lbtoolchain::onProcessError(QProcess::ProcessError error)
+{
+    // остальные ошибки приходят вместе с finished()
+    if (m_processReported || error != QProcess::FailedToStart)
+        return;
+
+    m_processReported = true;
+    const ProcessStep step = m_step;
+    m_step = ProcessStep::None;
+
+    const QString msg = QStringLiteral("cannot start %1: %2")
+                            .arg(m_process ? m_process->program() : QString(),
+                                 m_process ? m_process->errorString() : QString());
+
+    if (step == ProcessStep::VerifyGcc) {
+        m_status.installed = false;
+        m_status.error = msg;
+        finishVerify(m_status);
+        return;
+    }
+    installFailed(msg);
+}
+
+void lbtoolchain::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
+{
+    if (m_processReported || !m_process)
+        return;
+
+    m_processReported = true;
+    const ProcessStep step = m_step;
+    m_step = ProcessStep::None;
+
+    const QByteArray out = m_process->readAllStandardOutput();
+    const QByteArray err = m_process->readAllStandardError();
+
+    switch (step) {
+    case ProcessStep::Unpack: {
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            installFailed(QStringLiteral("tar failed (%1): %2")
+                              .arg(exitCode)
+                              .arg(QString::fromLocal8Bit(err).trimmed()));
+            return;
+        }
+
+        const QString tmpBin = m_tmp + QLatin1Char('/') + tcRootDir()
+                               + QStringLiteral("/bin");
+        const QString gcc = gccPath(tmpBin, kArch());
+        if (!QFileInfo::exists(gcc)) {
+            installFailed(QStringLiteral("unexpected archive layout, no %1").arg(gcc));
+            return;
+        }
+
+        emit stageChanged(Stage::Validating);
+        startProcess(ProcessStep::ValidateGcc, gcc,
+                     {QStringLiteral("--version")}, tmpBin);
+        break;
+    }
+
+    case ProcessStep::ValidateGcc: {
+        const QString verOut = QString::fromLocal8Bit(out).trimmed();
+        if (exitStatus != QProcess::NormalExit || exitCode != 0
+            || !verOut.contains(tcGccNeed())) {
+            installFailed(QStringLiteral("unexpected gcc version: %1")
+                              .arg(verOut.section(QLatin1Char('\n'), 0, 0)));
+            return;
+        }
+        commitInstall();
+        break;
+    }
+
+    case ProcessStep::VerifyGcc: {
+        m_status.installed = false;
+
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            m_status.error = QStringLiteral("cannot run %1")
+                                 .arg(gccPath(m_status.binDir, kArch()));
+        } else {
+            const QString verOut = QString::fromLocal8Bit(out).trimmed();
+            static const QRegularExpression re(
+                QStringLiteral("\\)\\s+(\\d+(?:\\.\\d+)+)"));
+            const QRegularExpressionMatch m = re.match(verOut);
+            m_status.gccVersion = m.hasMatch() ? m.captured(1) : QString();
+
+            if (m_status.gccVersion.isEmpty()) {
+                m_status.error = QStringLiteral("cannot parse gcc version from: %1")
+                                     .arg(verOut.section(QLatin1Char('\n'), 0, 0));
+            } else if (m_status.gccVersion != tcGccNeed()) {
+                m_status.error = QStringLiteral("wrong gcc version: %1 (expected %2)")
+                                     .arg(m_status.gccVersion, tcGccNeed());
+            } else {
+                m_status.installed = true;
+            }
+        }
+        finishVerify(m_status);
+        break;
+    }
+
+    default:
+        break;
+    }
+}
+
+void lbtoolchain::commitInstall()
+{
+    emit stageChanged(Stage::Committing);
+
+    QJsonObject mark;
+    mark.insert(QStringLiteral("version"), tcVersion());
+    mark.insert(QStringLiteral("sha256"), tcSha256());
+    mark.insert(QStringLiteral("gcc"), tcGccNeed());
+    mark.insert(QStringLiteral("installedAt"),
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+
+    QFile marker(m_tmp + QStringLiteral("/.installed.json"));
+    if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        marker.write(QJsonDocument(mark).toJson(QJsonDocument::Indented));
+        marker.close();
+    }
+
+    // финальное перемещение
+    if (QDir(m_dir).exists())
+        QDir(m_dir).removeRecursively();
+    if (!QDir().rename(m_tmp, m_dir)) {
+        installFailed(QStringLiteral("cannot rename %1 to %2").arg(m_tmp, m_dir));
+        return;
+    }
+
+    // архив больше не нужен
+    if (m_request.keepArchive) {
+        if (m_downloaded)
+            QFile::rename(m_archive, m_zip);
+    } else {
+        if (m_downloaded)
+            QFile::remove(m_archive);
+        QFile::remove(m_zip);
+    }
+
+    finishInstall(true, QString());
+}
+
+void lbtoolchain::finishInstall(bool ok, const QString &error)
+{
+    m_operation = Operation::None;
+    emit stageChanged(ok ? Stage::Done : Stage::Failed);
+
+    QTimer::singleShot(0, this, [this, ok, error]() {
+        emit isInstallFinished(ok, error);
+    });
+}
+
+void lbtoolchain::installFailed(const QString &message)
+{
+    cleanInstallArtifacts();
+    finishInstall(false, message);
+}
+
+void lbtoolchain::cleanInstallArtifacts()
+{
+    if (m_reply) {
+        m_reply->abort();
+        m_reply->deleteLater();
+        m_reply = nullptr;
+    }
+    if (m_downloadFile) {
+        m_downloadFile->close();
+        delete m_downloadFile;
+        m_downloadFile = nullptr;
+    }
+    if (m_hashFile) {
+        m_hashFile->close();
+        delete m_hashFile;
+        m_hashFile = nullptr;
+    }
+
+    if (!m_tmp.isEmpty())
+        QDir(m_tmp).removeRecursively();
+
+    if (m_downloaded) {
+        if (!m_archive.isEmpty())
+            QFile::remove(m_archive);
+        m_downloaded = false;
+    } else if (!m_zip.isEmpty()) {
+        QFile::remove(m_zip + QStringLiteral(".part"));
+    }
+
+    m_step = ProcessStep::None;
+}
+
+// --- проверка -----------------------------------------------------------
+
+void lbtoolchain::verify()
+{
+    if (m_operation != Operation::None) {
+        status st;
+        st.version = tcVersion();
+        st.binDir  = binDir();
+        st.error   = QStringLiteral("toolchain is busy");
+        QTimer::singleShot(0, this, [this, st]() {
+            emit isVerifyFinished(st);
+        });
+        return;
+    }
+
+    m_operation = Operation::Verify;
+    m_status = status{};
+    m_status.version = tcVersion();
+    m_status.binDir  = binDir();
+
+    const QString gcc = gccPath(m_status.binDir, kArch());
+    if (!QFileInfo::exists(gcc)) {
+        m_status.error = QStringLiteral("not installed: %1").arg(gcc);
+        finishVerify(m_status);
+        return;
+    }
+
+    startProcess(ProcessStep::VerifyGcc, gcc,
+                 {QStringLiteral("--version")}, m_status.binDir);
+}
+
+void lbtoolchain::finishVerify(const status &st)
+{
+    m_operation = Operation::None;
+    QTimer::singleShot(0, this, [this, st]() {
+        emit isVerifyFinished(st);
+    });
+}
+
+// --- удаление -----------------------------------------------------------
+
+void lbtoolchain::remove()
+{
+    if (m_operation != Operation::None) {
+        const QString dir = installDir();
+        QTimer::singleShot(0, this, [this, dir]() {
+            emit isRemoveFinished(false, dir, QStringLiteral("toolchain is busy"));
+        });
+        return;
+    }
+
+    const QString dir = installDir();
+    QString error;
+
+    if (QDir(dir).exists() && !QDir(dir).removeRecursively()) {
+        error = QStringLiteral("cannot remove %1").arg(dir);
+    } else {
+        // Убираем опустевший каталог toolchains, но не .../lbmbc целиком:
+        // это AppConfigLocation приложения, там лежат его настройки.
+        QDir root(cacheRoot());
+        if (root.exists()) {
+            const QStringList left =
+                root.entryList(QDir::AllEntries | QDir::NoDotAndDotDot
+                               | QDir::Hidden | QDir::System);
+            if (left.isEmpty())
+                root.rmdir(cacheRoot());
+        }
+    }
+
+    QTimer::singleShot(0, this, [this, dir, error]() {
+        emit isRemoveFinished(error.isEmpty(), dir, error);
+    });
 }

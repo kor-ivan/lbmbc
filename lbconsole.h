@@ -37,6 +37,7 @@ private:
 
     int prc_old;
     int exitCode = 0;
+    bool toolchainProgressShown = false;
     // void stop();
     void setlbAddr(const QCommandLineParser &parser, LBclient* lbc,
                    const QCommandLineOption &lbhostOption,
@@ -52,6 +53,7 @@ private:
     QString formatList(const QList<QStringList> &list);
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
     void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
+    void finishToolchainProgress();
 
     template <typename T>
     bool configureSerial(T *client, const QCommandLineParser &parser){
@@ -88,6 +90,7 @@ private slots:
     void printOta(const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);
     void printMessage (const QString& lbstr, const QString& message, const QModbusDevice::Error error);
     void printDisconnect (const QString& lbhost, const QString& message, const QModbusDevice::Error error);
+    void printToolchainProgress(qint64 received, qint64 total);
 };
 
 #endif // LBCONSOLE_H
