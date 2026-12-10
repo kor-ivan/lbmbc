@@ -597,9 +597,13 @@ void lbconsole::printToolchainProgress(qint64 received, qint64 total)
         return;
 
     const int pct = static_cast<int>(received * 100 / total);
-    std::fprintf(stderr, "\r  %3d%%  %lld / %lld MiB",
+    const double receivedMb = static_cast<double>(received) / (1024.0 * 1024.0);
+    // QString::number не зависит от локали, в отличие от printf("%.2f")
+    const QByteArray receivedText =
+        QString::number(receivedMb, 'f', 2).toLatin1();
+    std::fprintf(stderr, "\r  %3d%%  %s / %lld Mb",
                  pct,
-                 static_cast<long long>(received >> 20),
+                 receivedText.constData(),
                  static_cast<long long>(total >> 20));
     std::fflush(stderr);
     toolchainProgressShown = true;
