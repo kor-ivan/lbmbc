@@ -53,6 +53,7 @@ private:
     QString formatList(const QList<QStringList> &list);
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
     void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
+    void handleBuild(const QCommandLineParser &parser, const QStringList &args);
     void finishToolchainProgress();
 
     template <typename T>

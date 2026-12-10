@@ -1,0 +1,33 @@
+<!DOCTYPE RCC>
+<!--
+  Runtime files for lbbuild.
+
+  Copied verbatim from the logicbox repository, commit 036594a
+  ("LB241DI16 firmware update"):
+
+    plcprog/c/include/logicbox.h
+    plcprog/c/include/lbyield.h
+    plcprog/c/include/plcprog_c_glue.h
+    plcprog/c/src/headers.c
+    plcprog/c/src/lbyield.c
+
+  The linker templates are the text after the __DATA__ marker in:
+
+    plcprog/c/scripts/mk-linker-script-xtensa-esp32s3-elf.pl
+    plcprog/c/scripts/mk-linker-script-xtensa-esp-elf.pl
+
+  Update these copies when the firmware ABI or the ROM symbol addresses
+  change. The %TEXT_START%, %DATA_START% and %BSS_START% placeholders are
+  substituted by lbbuild at run time.
+-->
+<RCC>
+  <qresource prefix="/lbbuild">
+    <file alias="include/logicbox.h">resources/lbbuild/include/logicbox.h</file>
+    <file alias="include/lbyield.h">resources/lbbuild/include/lbyield.h</file>
+    <file alias="include/plcprog_c_glue.h">resources/lbbuild/include/plcprog_c_glue.h</file>
+    <file alias="src/headers.c">resources/lbbuild/src/headers.c</file>
+    <file alias="src/lbyield.c">resources/lbbuild/src/lbyield.c</file>
+    <file alias="linker-xtensa-esp32s3-elf.ld.in">resources/lbbuild/linker-xtensa-esp32s3-elf.ld.in</file>
+    <file alias="linker-xtensa-esp32-elf.ld.in">resources/lbbuild/linker-xtensa-esp32-elf.ld.in</file>
+  </qresource>
+</RCC>

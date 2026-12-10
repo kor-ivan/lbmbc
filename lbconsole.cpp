@@ -3,6 +3,7 @@
 #include "discover.h"
 #include "lbprocess.h"
 #include "lbtoolchain.h"
+#include "lbbuild.h"
 #include <cstdio>
 #include <iostream>
 #include "mbclient.h"
@@ -62,6 +63,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("getvar", "Provides an analysis of Yaml variables in the host specified in the --host option");
     parser.addPositionalArgument("test", "Logic box test argument");
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install, path, remove");
+    parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
 
     QCommandLineOption hostOption({{"i","ip"},"IP address or host Modbus slave (Default: 127.0.0.1:502)","host:port",DefaultHost});
     parser.addOption(hostOption);
@@ -110,12 +112,32 @@ void lbconsole::implement()
     parser.addOption(tcUrlOption);
     QCommandLineOption tcKeepOption("keep-archive", "Keep the downloaded archive after installation");
     parser.addOption(tcKeepOption);
+    QCommandLineOption buildArchOption("arch",
+                                       "Target architecture for `build`: esp32s3, esp32, lb241, lb340 or a full triple (Default: esp32s3)",
+                                       "arch");
+    parser.addOption(buildArchOption);
+    QCommandLineOption buildDirOption("build-dir",
+                                      "Build in this directory; it must be empty or not exist yet",
+                                      "dir");
+    parser.addOption(buildDirOption);
+    QCommandLineOption buildCompileOnlyOption("compile-only",
+                                              "Stop after compiling, do not link and measure");
+    parser.addOption(buildCompileOnlyOption);
+    QCommandLineOption buildKeepOption("keep-build-dir",
+                                       "Keep the temporary build directory");
+    parser.addOption(buildKeepOption);
+    QCommandLineOption tcDirOption("toolchain-dir",
+                                   "Use this xtensa-esp-elf bin directory instead of the managed cache",
+                                   "dir");
+    parser.addOption(tcDirOption);
     parser.process(*app);
 
     const QStringList posArguments = parser.positionalArguments();
     if (!posArguments.isEmpty()){
         if (posArguments.first() == QLatin1String("toolchain")){
             handleToolchain(parser, posArguments);
+        }else if (posArguments.first() == QLatin1String("build")){
+            handleBuild(parser, posArguments);
         }else if (parser.positionalArguments().contains("discover")){
             discover *lbd = new discover(this);
             connect(lbd, &discover::discoverCompleted, this,
@@ -723,6 +745,107 @@ void lbconsole::handleToolchain(const QCommandLineParser &parser, const QStringL
                 emit lbQuit();
             });
     tc->verify();
+}
+
+void lbconsole::handleBuild(const QCommandLineParser &parser, const QStringList &args)
+{
+    if (args.size() < 2) {
+        qDebug().noquote() << "usage: lbmbc build <file.c> [--arch ARCH]"
+                              " [--build-dir DIR] [--compile-only] [--keep-build-dir]";
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    lbbuild::request req;
+    req.sourceFile   = args.at(1);
+    req.arch         = parser.isSet("arch") ? parser.value("arch") : QString();
+    req.toolchainDir = parser.isSet("toolchain-dir") ? parser.value("toolchain-dir") : QString();
+    req.buildDir     = parser.isSet("build-dir") ? parser.value("build-dir") : QString();
+    req.keepBuildDir = parser.isSet("keep-build-dir");
+
+    const QString arch = lbbuild::normalizeArch(
+        req.arch.isEmpty() ? QStringLiteral("esp32s3") : req.arch);
+    if (arch.isEmpty()) {
+        qDebug().noquote() << "error: unsupported architecture:" << req.arch;
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    const bool compileOnly = parser.isSet("compile-only");
+    const bool showBuildDir = parser.isSet("build-dir") || req.keepBuildDir;
+
+    qDebug().noquote() << "building:" << req.sourceFile;
+    qDebug().noquote() << "arch    :" << arch;
+
+    auto *builder = new lbbuild(this);
+
+    connect(builder, &lbbuild::outputLine, this,
+            [](const QString &line) { qDebug().noquote() << line; });
+
+    connect(builder, &lbbuild::stageChanged, this,
+            [last = lbbuild::Stage::Idle](lbbuild::Stage stage) mutable {
+                if (stage == last)
+                    return;
+                last = stage;
+                switch (stage) {
+                case lbbuild::Stage::Compiling:
+                    qDebug().noquote() << "compiling...";
+                    break;
+                case lbbuild::Stage::Archiving:
+                    qDebug().noquote() << "archiving...";
+                    break;
+                case lbbuild::Stage::Linking:
+                    qDebug().noquote() << "linking...";
+                    break;
+                case lbbuild::Stage::Measuring:
+                    qDebug().noquote() << "measuring...";
+                    break;
+                default:
+                    break;
+                }
+            });
+
+    connect(builder, &lbbuild::isPrepareFinished, this,
+            [this, builder, compileOnly, showBuildDir](bool ok, const QString &error) {
+                if (!ok) {
+                    qDebug().noquote() << "error:" << error;
+                    exitCode = 1;
+                    builder->deleteLater();
+                    emit lbQuit();
+                    return;
+                }
+                if (showBuildDir)
+                    qDebug().noquote() << "build   :" << builder->buildDir();
+                if (compileOnly) {
+                    builder->deleteLater();
+                    emit lbQuit();
+                    return;
+                }
+                builder->probe();
+            });
+
+    connect(builder, &lbbuild::isProbeFinished, this,
+            [this, builder](bool ok, const lbbuild::sizes &sz, const QString &error) {
+                builder->deleteLater();
+                if (!ok) {
+                    qDebug().noquote() << "error:" << error;
+                    exitCode = 1;
+                } else {
+                    qDebug().noquote()
+                        << QStringLiteral("sizes   : text=%1 data=%2 bss=%3 (0x%4/0x%5/0x%6)")
+                               .arg(QString::number(sz.text),
+                                    QString::number(sz.data),
+                                    QString::number(sz.bss),
+                                    QString::number(sz.text, 16),
+                                    QString::number(sz.data, 16),
+                                    QString::number(sz.bss, 16));
+                }
+                emit lbQuit();
+            });
+
+    builder->prepare(req);
 }
 
 void lbconsole::printOta(const QString &lbhost, const QStringList &result, const QString &message, const QModbusDevice::Error error)
