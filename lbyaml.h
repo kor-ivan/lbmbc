@@ -31,6 +31,19 @@ public:
     QString getIPv6fromYaml();
     void setlbhost(QString h);
     QString getlbhost() const;
+
+    // База для относительных путей из progN/file:. Пустая строка —
+    // использовать каталог, в котором находится lbmbc.
+    void setProgPath(const QString &path);
+    QString getProgPath() const;
+
+    // Архитектура по атрибутам module: "esp32s3" или "esp32".
+    // Пустая строка и текст ошибки — если определить не удалось.
+    QString getArch(QString *error = nullptr) const;
+
+    // Путь к исходнику из progN/file: с учётом setProgPath().
+    // Пустая строка и текст ошибки — если progN не найден или задан неверно.
+    QString getProg(int num, QString *error = nullptr) const;
     static const QString NoError;
     QString getErr() const;
 
@@ -75,6 +88,7 @@ private:
     YAML::Node config;
     QString err;
     QString host;
+    QString progPath;
 
     QMap<QString, lbvar> lbVarMap;
     QMultiMap<QString, QString> lbHostMmap;

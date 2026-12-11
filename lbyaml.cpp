@@ -2,10 +2,36 @@
 #include "qtyaml.cpp"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <iostream>
 #include <QFile>
 
 const QString lbyaml::NoError = "No error";
+
+namespace {
+
+void setYamlError(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+}
+
+bool isTaskNode(const QString &key)
+{
+    return key == QLatin1String("on_stop")
+           || key.startsWith(QLatin1String("task"));
+}
+
+QString yamlScalar(const YAML::Node &node)
+{
+    if (!node || !node.IsScalar())
+        return QString();
+    return QString::fromStdString(node.Scalar()).trimmed();
+}
+
+} // namespace
 
 lbyaml::lbyaml(QString filename, YamlMode mode, QObject *parent) :
     QObject(parent)
@@ -635,6 +661,137 @@ QString lbyaml::getlbmac(const QJsonObject &kqbo)
 QString lbyaml::getIPv6fromYaml()
 {
     return MacToIPv6(getlbmac(YamlToJson(config, host)));
+}
+
+void lbyaml::setProgPath(const QString &path)
+{
+    progPath = path;
+}
+
+QString lbyaml::getProgPath() const
+{
+    return progPath;
+}
+
+QString lbyaml::getArch(QString *error) const
+{
+    if (err != NoError) {
+        setYamlError(error, err);
+        return QString();
+    }
+    if (host.isEmpty()) {
+        setYamlError(error, QStringLiteral("host is not set"));
+        return QString();
+    }
+
+    const YAML::Node plc = config[host.toStdString()];
+    if (!plc || !plc.IsMap()) {
+        setYamlError(error, QStringLiteral("host not found: %1").arg(host));
+        return QString();
+    }
+
+    bool esp32s3 = false;
+    bool esp32 = false;
+    try {
+        for (const auto &entry : plc) {
+            if (!entry.second.IsMap())
+                continue;
+            const QString module = yamlScalar(entry.second["module"]);
+            if (module.startsWith(QLatin1String("LB340"), Qt::CaseInsensitive))
+                esp32 = true;
+            else if (module.startsWith(QLatin1String("LB241"), Qt::CaseInsensitive)
+                     || module.startsWith(QLatin1String("bcbase"), Qt::CaseInsensitive))
+                esp32s3 = true;
+        }
+    } catch (const YAML::Exception &e) {
+        setYamlError(error, QString::fromUtf8(e.what()));
+        return QString();
+    }
+
+    if (esp32s3 && esp32) {
+        setYamlError(error, QStringLiteral("inconsistent CPU architectures in module attributes"));
+        return QString();
+    }
+    if (esp32s3)
+        return QStringLiteral("esp32s3");
+    if (esp32)
+        return QStringLiteral("esp32");
+
+    setYamlError(error, QStringLiteral("cannot determine CPU architecture from module attributes"));
+    return QString();
+}
+
+QString lbyaml::getProg(int num, QString *error) const
+{
+    if (err != NoError) {
+        setYamlError(error, err);
+        return QString();
+    }
+    if (host.isEmpty()) {
+        setYamlError(error, QStringLiteral("host is not set"));
+        return QString();
+    }
+    if (num < 0) {
+        setYamlError(error, QStringLiteral("invalid program number: %1").arg(num));
+        return QString();
+    }
+
+    const YAML::Node plc = config[host.toStdString()];
+    if (!plc || !plc.IsMap()) {
+        setYamlError(error, QStringLiteral("host not found: %1").arg(host));
+        return QString();
+    }
+
+    const QString progKey = QStringLiteral("prog%1").arg(num);
+    QString file;
+    bool found = false;
+    try {
+        for (const auto &entry : plc) {
+            if (!entry.first.IsScalar() || !entry.second.IsMap())
+                continue;
+            const QString key = QString::fromStdString(entry.first.Scalar());
+            if (!isTaskNode(key))
+                continue;
+
+            const YAML::Node prog = entry.second[progKey.toStdString()];
+            if (!prog || !prog.IsMap())
+                continue;
+
+            found = true;
+            const QString candidate = yamlScalar(prog["file"]);
+            if (candidate.isEmpty()) {
+                setYamlError(error,
+                             QStringLiteral("%1: missing file attribute").arg(progKey));
+                return QString();
+            }
+            if (!file.isEmpty() && file != candidate) {
+                setYamlError(error,
+                             QStringLiteral("%1: conflicting definitions").arg(progKey));
+                return QString();
+            }
+            file = candidate;
+        }
+    } catch (const YAML::Exception &e) {
+        setYamlError(error, QString::fromUtf8(e.what()));
+        return QString();
+    }
+
+    if (!found) {
+        setYamlError(error, QStringLiteral("%1: not found").arg(progKey));
+        return QString();
+    }
+
+    const QFileInfo info(file);
+    if (info.isAbsolute())
+        return QDir::cleanPath(info.absoluteFilePath());
+
+    QString base = progPath;
+    if (base.isEmpty())
+        base = QCoreApplication::applicationDirPath();
+    if (base.isEmpty())
+        base = QDir::currentPath();
+
+    return QDir::cleanPath(QDir(base).absoluteFilePath(file));
 }
 
 void lbyaml::setlbhost(QString h)

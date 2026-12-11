@@ -61,7 +61,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("scan", "Reads the configuration of all PLC modules, need --ip or --host or --mac option");
     parser.addPositionalArgument("gethosts", "Outputs all PLC names and mac addresses specified in the Yaml file options --yaml");
     parser.addPositionalArgument("getvar", "Provides an analysis of Yaml variables in the host specified in the --host option");
-    parser.addPositionalArgument("test", "Logic box test argument");
+    parser.addPositionalArgument("test", "YAML test: test [prog-path] --host NAME --test N");
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install, path, remove");
     parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
 
@@ -104,7 +104,7 @@ void lbconsole::implement()
                                          "Debug bitmask: 1=text response, 2=hex response, 4=json diagnostics, 8=full statistics (Default: 1)",
                                          "mask");
     parser.addOption(lbDebugMaskOption);
-    QCommandLineOption lbTest("test","Logic Box test option","");
+    QCommandLineOption lbTest("test","Logic Box test option","num");
     parser.addOption(lbTest);
     QCommandLineOption tcFromOption("from", "Install the toolchain from a local archive", "path");
     parser.addOption(tcFromOption);
@@ -311,17 +311,7 @@ void lbconsole::implement()
             emit lbQuit();
         }
         else if (parser.positionalArguments().contains("test")){
-            qDebug()<<"testing";
-            lbyaml *y = new lbyaml(parser.value(lbYamlConfOption));
-            QMultiMap<QString, QString> HostMmap;
-            // y->getallhost(HostMmap);
-            for (auto it = HostMmap.begin(); it != HostMmap.end(); ++it) {
-                std::cout << std::setw(12) <<std::left <<
-                    it.key().toStdString() <<
-                    it.value().toStdString()<<std::endl;
-            }
-            delete y;
-            emit lbQuit();
+            handleYamlTest(parser, posArguments);
         }
         else{
             LBclient *lbc = new LBclient(this, parser.positionalArguments());
@@ -745,6 +735,65 @@ void lbconsole::handleToolchain(const QCommandLineParser &parser, const QStringL
                 emit lbQuit();
             });
     tc->verify();
+}
+
+void lbconsole::handleYamlTest(const QCommandLineParser &parser, const QStringList &args)
+{
+    if (!parser.isSet("test")) {
+        qDebug().noquote() << "usage: lbmbc test [prog-path] --host NAME --test N [--yaml conf.yml]";
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    bool ok = false;
+    const int num = parser.value("test").toInt(&ok);
+    if (!ok) {
+        qDebug().noquote() << "error: invalid program number:" << parser.value("test");
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    lbyaml yaml(parser.value("yaml"));
+    if (yaml.getErr() != lbyaml::NoError) {
+        qDebug().noquote() << "error:" << yaml.getErr();
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    if (args.size() > 1)
+        yaml.setProgPath(args.at(1));
+    yaml.setlbhost(parser.value("host"));
+
+    QString archError;
+    const QString arch = yaml.getArch(&archError);
+
+    QString progError;
+    const QString prog = yaml.getProg(num, &progError);
+
+    qDebug().noquote() << "yaml    :" << parser.value("yaml");
+    qDebug().noquote() << "host    :" << parser.value("host");
+    qDebug().noquote() << "progpath:"
+                       << (yaml.getProgPath().isEmpty()
+                               ? QStringLiteral("<application dir>")
+                               : yaml.getProgPath());
+
+    if (arch.isEmpty())
+        qDebug().noquote() << "arch    : error:" << archError;
+    else
+        qDebug().noquote() << "arch    :" << arch;
+
+    if (prog.isEmpty())
+        qDebug().noquote() << QStringLiteral("prog%1").arg(num).leftJustified(8) + QStringLiteral(": error: ") + progError;
+    else
+        qDebug().noquote() << QStringLiteral("prog%1").arg(num).leftJustified(8) + QStringLiteral(": ") + prog;
+
+    if (arch.isEmpty() || prog.isEmpty())
+        exitCode = 1;
+
+    emit lbQuit();
 }
 
 void lbconsole::handleBuild(const QCommandLineParser &parser, const QStringList &args)
