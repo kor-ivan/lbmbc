@@ -53,8 +53,8 @@ public:
 signals:
     void discoverCompleted (const QMap<QString, discover::lbinfo>& DiscoverMap, const discover::discoverError error, const QString errorStr);
     void icmpResponseReceived (const QString& ipv6, const int& delay, const int& ifindex);
-    void rtuResponseReceived (const lbinfo& inf);
-    void SendingRtuResponse (const ModbusRtuSettings& rtu);
+    void rtuResponseReceived (const discover::lbinfo& inf);
+    void SendingRtuResponse (const discover::ModbusRtuSettings& rtu);
 private:
     // QMap<QString, lbinfo> getlbDiscoverMap();
     const QString lbMulticastAddr = "ff02::4c6f:6769:6342:6f78";

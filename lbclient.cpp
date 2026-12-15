@@ -8,6 +8,7 @@ const QModbusDevice::Error LBclient::lbKeyNotfoundError = (QModbusDevice::Error)
 const QModbusDevice::Error LBclient::lbConfError = (QModbusDevice::Error)0x15;
 const QModbusDevice::Error LBclient::lbYamlParsingError = (QModbusDevice::Error)0x16;
 const QModbusDevice::Error LBclient::lbIpv6LinkLocalError = (QModbusDevice::Error)0x17;
+const QModbusDevice::Error LBclient::lbPlcprogError = (QModbusDevice::Error)0x18;
 
 const QString LBclient::KeyGet = "get";
 const QString LBclient::KeySet = "set";
@@ -23,6 +24,9 @@ const QString LBclient::KeyFboot = "fboot";
 const QString LBclient::KeyNofboot = "nofboot";
 const QString LBclient::KeyLog = "log";
 const QString LBclient::KeyFsformat = "fsformat";
+const QString LBclient::KeyGetplace = "getplace";
+const QString LBclient::KeyLoad = "load";
+const QString LBclient::KeyProg = "plcprog";
 
 const QString LBclient::lbSHAErrorStr = "Logic Box SHA256 control is not valid";
 const QString LBclient::lbJsonParseErrorStr = "Logic Box JSON parse error: ";
@@ -41,6 +45,8 @@ const QString LBclient::lbCompletedStr = "Successfully";
 const QString LBclient::lbFsformatCompletedStr = "Timed out but maybe because fsformat is slow";
 const QString LBclient::lbIpv6LinkLocalStr = "The Link-Local IPv6 connection address must be specified together with the interface according to RFC 4291";
 const QString LBclient::lbDeviceNotConfigureStr = "Device is not configured";
+const QString LBclient::lbPlcprogErrorStr = "PLCPROG configuration error";
+const QString LBclient::lbPlcprogCompletedStr = "PLCPROG has completed, error code = ";
 
 
 LBclient::LBclient(QObject *parent) : QObject{parent}
@@ -159,6 +165,7 @@ void LBclient::Execute()
         byteCount = initByteCount;
         lenCount = 0;
         i = 0;
+        nextpack.first = null;
     }
     createlbRequest(getJsonStr(queryString));
     old_queryString = queryString;
@@ -364,6 +371,8 @@ void LBclient::Run()
                 lbDevice->setTimeout((!lbType.slot.isEmpty())?lbOtaSlotTimeout:lbDefaultRtuTimeout);
         }
         break;
+    case lbprog:
+        lbDevice->setTimeout(lbPlcProgTimeout);
     default:
         if (dynamic_cast<lbModbusTcpClient*>(lbDevice))
             lbDevice->setTimeout(lbDefaultTimeout);
@@ -531,6 +540,12 @@ void LBclient::setlbBase(const QString str)
         // lbDevice->setEnablePassTimeOut(true);
         lbType.alg = lbcmd;
     }
+    else if (lbKey == KeyGetplace)
+        lbType.alg = lbplace;
+    else if (lbKey == KeyLoad)
+        lbType.alg = lbload;
+    else if (lbKey == KeyProg)
+        lbType.alg = lbprog;
     else{
         lbType.alg = lbcmd;
         // lbDevice->setTimeout((!lbType.slot.isEmpty())?lbOtaSlotTimeout:lbDefaultTimeout);
@@ -587,6 +602,31 @@ void LBclient::resetDevice()
     lbDevice = nullptr;
 }
 
+void LBclient::setLbPlace(const quint32 &newProg, const quint32 &newText, const quint32 &newData, const quint32 &newBss)
+{
+    lbPlace.progn = newProg;
+    lbPlace.text = newText;
+    lbPlace.data = newData;
+    lbPlace.bss = newBss;
+}
+
+void LBclient::setLbImage(const lbbuild::image &img)
+{
+    if (img.textSha.size() == 32 && img.dataSha.size() == 32) {
+        lbDevice->setDeviceError(lbPlcprogErrorStr, lbPlcprogError);
+        return;
+    }
+
+    lbProg.textSha = img.textSha;
+    lbProg.dataSha = img.textSha;
+    lbImage = img.text + img.data;
+}
+
+void LBclient::setLbProg(const quint32 &newProg)
+{
+    lbPlace.progn = newProg;
+}
+
 
 void LBclient::isRequestFinish()
 {
@@ -640,6 +680,9 @@ void LBclient::isRequestFinish()
                 case lblog:
                 case lbota:
                 case lbconf:
+                case lbplace:
+                case lbload:
+                case lbprog:
                     if (lbConn == NotMaintainTCP)
                         lbDevice->disconnectDevice();
                     else{
@@ -794,15 +837,13 @@ qsizetype LBclient::lbWrapSlot(qsizetype pos, qsizetype len, QByteArray &arr, co
 
 qsizetype LBclient::getLenlbArr(qsizetype pos, QByteArray &arr, const QByteArray& JsonStr)
 {
-    qsizetype len;
+    // qsizetype len;
     switch (lbType.alg){
     case lbcmd:
-        len = insertTaglbArr(arr, pos, (lbVectorRequest.isEmpty())?cmds:nextpack.second, JsonStr);
-        return len;
+        return insertTaglbArr(arr, pos, (lbVectorRequest.isEmpty())?cmds:nextpack.second, JsonStr);
         break;
     case lbconf:
-        len = insertTaglbArr(arr, pos, (lbVectorRequest.isEmpty())?conf:nextpack.second, JsonStr);
-        return len;
+        return insertTaglbArr(arr, pos, (lbVectorRequest.isEmpty())?conf:nextpack.second, JsonStr);
         break;
     case lbota:
         nw = 0;
@@ -816,6 +857,13 @@ qsizetype LBclient::getLenlbArr(qsizetype pos, QByteArray &arr, const QByteArray
         insertTaglbArr(arr, pos, loggrep);
         return (!lbType.slot.isEmpty())?(lblogKey.size() + 3):(lblogKey.size() + 1);
         break;
+    case lbplace:
+        return insertTaglbArr(arr, pos, getplace);
+        break;
+    case lbload:
+        return insertTaglbArr(arr, pos, (lbVectorRequest.isEmpty())?start:nextpack.second, JsonStr);
+    case lbprog:
+        return insertTaglbArr(arr, pos, plcprog);
     default:
         break;
     }
@@ -846,7 +894,7 @@ qsizetype LBclient::insertTaglbArr(QByteArray& arr, qsizetype pos, Tag tag, cons
             neednext = false;
             arr.replace(pos+3,1,QByteArray(1,MaxLenUpdate));
             arr.replace(pos+4,JsonStr.size(),JsonStr);
-            return JsonStr.size() + ((lbType.alg==lbconf)?0:4);
+            return JsonStr.size() + ((lbType.alg==lbconf || lbType.alg==lbload)?0:4);
         }else{
             neednext = true;
             insertQuint32(arr, pos, JsonStr.size() + ((lbType.alg==lbconf)?0:4));
@@ -893,6 +941,32 @@ qsizetype LBclient::insertTaglbArr(QByteArray& arr, qsizetype pos, Tag tag, cons
         break;
     case logmore:
         arr.replace(pos,1,QByteArray(1,lblogfd));
+        break;
+    case getplace:
+    {
+        QByteArray ba;
+        QDataStream out(&ba, QIODevice::WriteOnly);
+        out << lbPlace.progn << lbPlace.text << lbPlace.data << lbPlace.bss;
+        arr.replace(pos, 16, ba);
+    }
+        return 32;
+        break;
+    case plcprog:
+    {
+        QByteArray ba;
+        QDataStream out(&ba, QIODevice::WriteOnly);
+        out << lbProg.progn
+            << lbProg.textsz
+            << lbProg.datasz
+            << lbProg.bsssz
+            << lbProg.textOffset
+            << lbProg.text
+            << lbProg.data
+            << lbProg.bss;
+        out.writeRawData(lbProg.textSha.constData(), 32);
+        out.writeRawData(lbProg.dataSha.constData(), 32);
+    }
+        return 96;
         break;
     default:
         break;
@@ -1017,6 +1091,8 @@ QByteArray LBclient::getJsonStr(QVector<QStringList> query)
         }
         else if (lbKey==KeyConf)
             return pyaml->getlbJson();
+        else if (lbKey == KeyLoad)
+            return lbImage;
         else if (lbKey==KeyOta || lbKey==KeyLog)
             return 0;
     }
@@ -1150,6 +1226,27 @@ bool LBclient::islbRespondMore(const QModbusReply *reply)
             SendAfterRequest(logmore);
             return true;
         }
+        break;
+    case getplace:{
+        lbResponseBuffer = reply->rawResult().data().remove(0,3);
+        QDataStream in(lbResponseBuffer);
+        in >> lbProg.progn >> lbProg.textsz >> lbProg.datasz >> lbProg.bsssz >>
+            lbProg.textOffset >> lbProg.text >> lbProg.data >> lbProg.bss;
+        if (lbResponseBuffer.size() >= 96) {
+            lbProg.textSha = lbResponseBuffer.mid(32, 32);
+            lbProg.dataSha = lbResponseBuffer.mid(64, 32);
+        }
+        emit isGetPlaceFinished(lbProg, lbDevice->errorString(), lbDevice->error());
+        return false;
+    }
+    break;
+    case plcprog:
+        lbDevice->setDeviceError(QString("%1%2 n%3")
+                                         .arg(lbPlcprogCompletedStr)
+                                         .arg(lberr)
+                                         .arg(devmsg)
+             , QModbusDevice::NoError);
+        return false;
         break;
     default:
         break;

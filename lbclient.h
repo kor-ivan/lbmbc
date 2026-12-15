@@ -14,6 +14,7 @@
 #include <QFile>
 #include "lbmbc_global.h"
 #include "firmwarepackage.h"
+#include "lbbuild.h"
 
 
 class LBMBC_EXPORT LBclient : public QObject
@@ -66,6 +67,9 @@ public:
     static const QString KeyNofboot;
     static const QString KeyLog;
     static const QString KeyFsformat;
+    static const QString KeyGetplace;
+    static const QString KeyLoad;
+    static const QString KeyProg;
 
     void setLbConn(lbConnection newLbConn);
 
@@ -85,6 +89,30 @@ public:
     void setCustomTimeout(int newCustomTimeout);
     void setCustomAddr(const int newAddr);
 
+    struct place {
+        quint32 progn = 0;
+        quint32 text = 0x488;
+        quint32 data = 0x1d0;
+        quint32 bss  = 0x48;
+    };
+
+    struct program {
+        quint32 progn = 0;
+        quint32 textsz = 0;
+        quint32 datasz = 0;
+        quint32 bsssz  = 0;
+        quint32 textOffset = 0;
+        quint32 text = 0;
+        quint32 data = 0;
+        quint32 bss  = 0;
+        QByteArray textSha;      // SHA нового образа, 32 байта
+        QByteArray dataSha;
+    };
+
+    void setLbPlace(const quint32 &newProg, const quint32 &newText, const quint32 &newData, const quint32 &newBss);
+    void setLbImage(const lbbuild::image &img);
+    void setLbProg(const quint32 &newProg);
+
 signals:
     void ExecuteCompleted (const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);
     void ExecuteCompletedJson (const QString& lbhost, const QJsonObject& Qjo, const QString& message, const QModbusDevice::Error error);
@@ -94,6 +122,7 @@ signals:
     void lbConnected (const QString& lbhost);
     void lbDebugMessage (const QString &message);
     void newRtuSettings(const int addr, const int baudRate, const int dataBits, const int parity, const int stopBits);
+    void isGetPlaceFinished(const LBclient::program &prg, const QString& message, const QModbusDevice::Error error);
 
 private slots:
     void isConnected(QModbusDevice::State);
@@ -105,6 +134,8 @@ private:
     enum Tag {
         start = 0x0,
         update = 0x1,
+        getplace = 0x2,
+        plcprog = 0x3,
         conf = 0x4,
         confstat = 0x5,
         cmds = 0x8,
@@ -115,18 +146,15 @@ private:
         ota_end = 0x0e,
         loggrep = 0x0f,
         logmore = 0x11,
-        getplace = 0x20,
-        plcprog = 0x17,
     };
     enum lbalg {
-        lbcmd, lbconf, lbota, lblog
+        lbcmd, lbconf, lbota, lblog, lbplace, lbload, lbprog
     };
 
     struct lbbase {
         QList<qsizetype> slot;
         lbalg alg;
     };
-
 
     const qsizetype MaxLenCmds = 218;
     const qsizetype MaxLenStart = 246;
@@ -157,6 +185,9 @@ private:
     static const QModbusDevice::Error lbIpv6LinkLocalError;
     static const QString lbIpv6LinkLocalStr;
     static const QString lbDeviceNotConfigureStr;
+    static const QModbusDevice::Error lbPlcprogError;
+    static const QString lbPlcprogErrorStr;
+    static const QString lbPlcprogCompletedStr;
 
     int lbAddr = 255;
     const int initByteCount = 1;
@@ -169,6 +200,7 @@ private:
     const int lbFbootTimeout = 8000;
     const qsizetype xlblogTimeout = 0x14;
     const int lbDefaultRtuTimeout = 4000;
+    const int lbPlcProgTimeout = 10000;
     int customTimeout = 0;
 
     int i = 0;
@@ -203,7 +235,7 @@ private:
     void SendAfterRequest(Tag tag);
     qsizetype getLenlbArrAfter(qsizetype pos, QByteArray& arr, Tag tag);
     qsizetype byteRemained;
-    enum aTag {Acmds, Aconf, Astart, Aupdate};
+    enum aTag {null, Acmds, Aconf, Astart, Aupdate};
     QPair<aTag,Tag> nextpack;
     bool neednext = false;
 
@@ -239,6 +271,10 @@ private:
     FirmwarePackage::Result firmware;
     DebugMaskBit debugMask = none;
     void resetDevice();
+
+    place lbPlace;
+    program lbProg;
+    QByteArray lbImage;
 };
 
 #endif // LBCLIENT_H

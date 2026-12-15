@@ -331,7 +331,24 @@ void lbconsole::implement()
                                 qDebug().noquote()<<message;
                         }
                         );
-            }else{
+            }else if (lbc->getlbKey()==LBclient::KeyGetplace){
+                connect(lbc, &LBclient::isGetPlaceFinished, this, []
+                        (const LBclient::program &prg, const QString& message, const QModbusDevice::Error error){
+                    qDebug() << "Status:" << error << message;
+                    qDebug().noquote() << QString("prg[%1] | sizes(t/d/b): %2 / %3 / %4 | offset: 0x%5 | addr(t/d/b): 0x%6 / 0x%7 / 0x%8 | textSha: %9 | dataSha: %10")
+                                              .arg(QString::number(prg.progn),
+                                                   QString::number(prg.textsz),
+                                                   QString::number(prg.datasz),
+                                                   QString::number(prg.bsssz),
+                                                   QString::number(prg.textOffset, 16),
+                                                   QString::number(prg.text, 16),
+                                                   QString::number(prg.data, 16),
+                                                   QString::number(prg.bss, 16),
+                                                   QString::fromLatin1(prg.textSha.toHex()),
+                                                   QString::fromLatin1(prg.dataSha.toHex()));
+                });
+            }
+            else{
                 connect(lbc, &LBclient::ExecuteCompletedStr, this,&lbconsole::printMessage);
             }
             connect(lbc, &LBclient::lbDisconnect, this, &lbconsole::printDisconnect);
@@ -342,7 +359,7 @@ void lbconsole::implement()
                 lbc->setOtaFilename(parser.value(lbFileNameOption));
             if (parser.isSet(lbTest)){
                 qDebug()<<"testing";
-                lbc->setQueryString({{"get","sys.devtype","sys.version"},{"getconf"}});
+                lbc->setLbProg(parser.value(lbTest).toInt());
             }
             lbc->Execute();
         }
@@ -876,12 +893,14 @@ void lbconsole::handleBuild(const QCommandLineParser &parser, const QStringList 
             });
 
     connect(builder, &lbbuild::isProbeFinished, this,
-            [this, builder](bool ok, const lbbuild::sizes &sz, const QString &error) {
-                builder->deleteLater();
+            [this, builder, &parser](bool ok, const lbbuild::sizes &sz, const QString &error) {
                 if (!ok) {
                     qDebug().noquote() << "error:" << error;
                     exitCode = 1;
+                    builder->deleteLater();
+                    emit lbQuit();
                 } else {
+                    LBclient* lbc = nullptr;
                     qDebug().noquote()
                         << QStringLiteral("sizes   : text=%1 data=%2 bss=%3 (0x%4/0x%5/0x%6)")
                                .arg(QString::number(sz.text),
@@ -890,8 +909,70 @@ void lbconsole::handleBuild(const QCommandLineParser &parser, const QStringList 
                                     QString::number(sz.text, 16),
                                     QString::number(sz.data, 16),
                                     QString::number(sz.bss, 16));
+                    lbc = new LBclient(this, {"getplace"}, LBclient::MaintainTCP);
+                    quint16 prgn = parser.isSet("test") ? parser.value("test").toInt() : 0;
+                    lbc -> setLbPlace(prgn, sz.text, sz.data, sz.bss);
+                    connect(lbc, &LBclient::isGetPlaceFinished, this, [builder, lbc, this]
+                            (const LBclient::program &prg, const QString& message, const QModbusDevice::Error error){
+                                qDebug() << "Status:" << error << message;
+                                qDebug().noquote() << QString("prg[%1] | sizes(t/d/b): %2 / %3 / %4 | offset: 0x%5 | addr(t/d/b): 0x%6 / 0x%7 / 0x%8 | textSha: %9 | dataSha: %10")
+                                                          .arg(QString::number(prg.progn),
+                                                               QString::number(prg.textsz),
+                                                               QString::number(prg.datasz),
+                                                               QString::number(prg.bsssz),
+                                                               QString::number(prg.textOffset, 16),
+                                                               QString::number(prg.text, 16),
+                                                               QString::number(prg.data, 16),
+                                                               QString::number(prg.bss, 16),
+                                                               QString::fromLatin1(prg.textSha.toHex()),
+                                                               QString::fromLatin1(prg.dataSha.toHex()));
+                                builder -> link(prg.text, prg.data, prg.bss, prg.textOffset);
+                                connect(builder, &lbbuild::isLinkFinished, this, [this, lbc, builder, prg]
+                                        (bool ok, const lbbuild::image &img, const QString &error){
+                                    if (!ok) {
+                                        qDebug().noquote() << "error:" << error;
+                                        exitCode = 1;
+                                        builder->deleteLater();
+                                        lbc->deleteLater();
+                                        emit lbQuit();
+                                    }else{
+                                        qDebug().noquote()
+                                        << QString("image   : textAddr=0x%1 dataAddr=0x%2 bssAddr=0x%3 textOffset=0x%4\n"
+                                                          "          sizes   : text=%5 data=%6 bss=%7 (bytes: text=%8 data=%9)\n")
+                                                .arg(QString::number(img.textAddr, 16),
+                                                     QString::number(img.dataAddr, 16),
+                                                     QString::number(img.bssAddr, 16),
+                                                     QString::number(img.textOffset, 16),
+                                                     QString::number(img.sz.text),
+                                                     QString::number(img.sz.data),
+                                                     QString::number(img.sz.bss),
+                                                     QString::number(img.text.size()),
+                                                     QString::number(img.data.size()));
+                                        lbc->setQueryString({"load"});
+                                        lbc->setLbImage(img);
+                                        connect(lbc, &LBclient::ExecuteFinished, this, [this, lbc, builder]
+                                                (const QString& message, const QModbusDevice::Error error){
+                                            if (error != QModbusDevice::NoError){
+                                                printDisconnect("ExecuteFinished", message, error);
+                                                builder -> deleteLater();
+                                                lbc -> deleteLater();
+                                            }else{
+                                                qDebug().noquote()<<message;
+                                                lbc->setQueryString({"plcprog"});
+                                                lbc->Execute();
+                                            }
+                                        });
+                                        lbc->Execute();
+                                    }
+                                });
+                            });
+                    connect(lbc, &LBclient::lbDisconnect, this, [this, builder, lbc](const QString &lbhost, const QString &message, const QModbusDevice::Error error){
+                        printDisconnect(lbhost, message, error);
+                        builder -> deleteLater();
+                        lbc -> deleteLater();
+                    });
+                    lbc -> Execute();
                 }
-                emit lbQuit();
             });
 
     builder->prepare(req);
