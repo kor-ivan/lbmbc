@@ -43,7 +43,15 @@ bool lbModbusClient::processLogic(const QModbusResponse &response, QModbusDataUn
         return true;
         }
     else{
-        setDeviceError(lbNotValidResponseStr, lbNotValidResponse);
+        QString message = QStringLiteral("%1 (tag=%2, len=%3, err=%4)")
+                              .arg(lbNotValidResponseStr)
+                              .arg(static_cast<int>(tag))
+                              .arg(static_cast<int>(len))
+                              .arg(static_cast<int>(err));
+        const QString errText = getlbError(response, len);
+        if (!errText.isEmpty())
+            message += QStringLiteral(": ") + errText;
+        setDeviceError(message, lbNotValidResponse);
         return false;
     }
     return true;
@@ -69,6 +77,8 @@ void lbModbusClient::setEnablePassTimeOut(bool newEnablePassTimeOut)
 
 QString lbModbusClient::getlbError(const QModbusResponse &response, const quint8 &len)
 {
+    if (len <= 1)
+        return QString();
     QByteArray respErr(response.data().remove(0, 3));
     respErr.resize(len - 1);
     QString str(respErr);

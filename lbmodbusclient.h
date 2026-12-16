@@ -19,6 +19,7 @@ public:
 
     static const QModbusPdu::FunctionCode LogicBox = (QModbusPdu::FunctionCode)0x6b;
     static const qsizetype lbLenSHA = 32;
+    static const QModbusDevice::Error lbNotValidResponse;
     QString getlbError(const QModbusResponse &response, const quint8 &len);
 
     int OtaTimeOutCount = 0;
@@ -45,7 +46,6 @@ public:
 
 protected:
     bool processLogic(const QModbusResponse &response, QModbusDataUnit *data);
-    static const QModbusDevice::Error lbNotValidResponse;
     static const QModbusDevice::Error lbError;
     static const QString lbNotValidResponseStr;
     static const QString lbErrorStr;

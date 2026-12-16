@@ -68,6 +68,12 @@ LBclient::~LBclient()
 {
     if (lbDevice) {
         if (auto qtDevice = dynamic_cast<QObject*>(lbDevice)) {
+            if (lbReply) {
+                lbReply->disconnect(this);
+                lbReply->deleteLater();
+                lbReply = nullptr;
+            }
+            lbDevice->disconnectSignals(this);
             lbDevice->disconnectDevice();
             qtDevice->deleteLater();
         }
@@ -161,12 +167,12 @@ void LBclient::Execute()
     if (!lbVectorRequest.isEmpty()){
         lbResponseBuffer.clear();
         lbVectorRequest.clear();
-        lbRequestIterator = lbVectorRequest.begin();
         byteCount = initByteCount;
         lenCount = 0;
         i = 0;
         nextpack.first = null;
     }
+    lbRequestIterator = lbVectorRequest.begin();
     createlbRequest(getJsonStr(queryString));
     old_queryString = queryString;
     if (lbDevice->error() == QModbusDevice::NoError){
@@ -341,8 +347,11 @@ void LBclient::SendRequest()
 void LBclient::Stoping()
 {
     // qDebug() << "Stoping";
-    if (lbReply)
+    if (lbReply) {
+        lbReply->disconnect(this);
         lbReply->deleteLater();
+        lbReply = nullptr;
+    }
     if (otafile && otafile->isOpen())
         otafile->close();
     FirmwarePackage::remove(firmware);
@@ -373,6 +382,7 @@ void LBclient::Run()
         break;
     case lbprog:
         lbDevice->setTimeout(lbPlcProgTimeout);
+        break;
     default:
         if (dynamic_cast<lbModbusTcpClient*>(lbDevice))
             lbDevice->setTimeout(lbDefaultTimeout);
@@ -612,13 +622,14 @@ void LBclient::setLbPlace(const quint32 &newProg, const quint32 &newText, const 
 
 void LBclient::setLbImage(const lbbuild::image &img)
 {
-    if (img.textSha.size() == 32 && img.dataSha.size() == 32) {
-        lbDevice->setDeviceError(lbPlcprogErrorStr, lbPlcprogError);
+    if (img.textSha.size() != 32 || img.dataSha.size() != 32) {
+        if (lbDevice)
+            lbDevice->setDeviceError(lbPlcprogErrorStr, lbPlcprogError);
         return;
     }
 
     lbProg.textSha = img.textSha;
-    lbProg.dataSha = img.textSha;
+    lbProg.dataSha = img.dataSha;
     lbImage = img.text + img.data;
 }
 
@@ -643,7 +654,9 @@ void LBclient::isRequestFinish()
                     emit ExecuteCompleted(lbhost, QStringList{QString::number(nw), percent, lbFbootUnitStr}, lbDevice->errorString(), lbDevice->error());
                     // qDebug()<<lbVectorRequest.size()<<" "<<lbRequestIterator-lbVectorRequest.begin();
                 }
+                lbReply->disconnect(this);
                 lbReply->deleteLater();
+                lbReply = nullptr;
                 SendRequest();
             }else if (!islbRespondMore(lbReply)){
                 switch (lbType.alg) {
@@ -687,8 +700,10 @@ void LBclient::isRequestFinish()
                         lbDevice->disconnectDevice();
                     else{
                         // qDebug()<<"OK";
+                        const QString message = (lbType.alg == lbprog)
+                                ? lbDevice->errorString() : QString();
                         lbDevice->setDeviceError("", QModbusDevice::NoError);
-                        emit ExecuteFinished(lbDevice->errorString(), lbDevice->error());
+                        emit ExecuteFinished(message, lbDevice->error());
                     }
                     break;
                 default:
@@ -705,8 +720,14 @@ void LBclient::isRequestFinish()
             }
 
             if (lbConn != NotMaintainTCP){
+                QString message = lbReply->errorString();
+                if (lbDevice->error() == lbModbusClient::lbNotValidResponse) {
+                    const QString deviceMessage = lbDevice->errorString();
+                    if (!deviceMessage.isEmpty())
+                        message = deviceMessage;
+                }
                 lbDevice->setDeviceError("", QModbusDevice::NoError);
-                emit ExecuteFinished(lbReply->errorString(), lbReply->error());
+                emit ExecuteFinished(message, lbReply->error());
             }
             emit ExecuteCompletedStr("",lbReply->errorString(), lbReply->error());
             emit ExecuteCompletedJson(lbhost, lbRequestQjo, lbReply->errorString(), lbReply->error());
@@ -897,7 +918,7 @@ qsizetype LBclient::insertTaglbArr(QByteArray& arr, qsizetype pos, Tag tag, cons
             return JsonStr.size() + ((lbType.alg==lbconf || lbType.alg==lbload)?0:4);
         }else{
             neednext = true;
-            insertQuint32(arr, pos, JsonStr.size() + ((lbType.alg==lbconf)?0:4));
+            insertQuint32(arr, pos, JsonStr.size() + ((lbType.alg==lbconf || lbType.alg==lbload)?0:4));
             arr.replace(pos+4,MaxLenStart,JsonStr.first(MaxLenStart));
             return MaxLenUpdate;
         }
@@ -965,6 +986,7 @@ qsizetype LBclient::insertTaglbArr(QByteArray& arr, qsizetype pos, Tag tag, cons
             << lbProg.bss;
         out.writeRawData(lbProg.textSha.constData(), 32);
         out.writeRawData(lbProg.dataSha.constData(), 32);
+        arr.replace(pos, ba.size(), ba);
     }
         return 96;
         break;
@@ -1232,22 +1254,25 @@ bool LBclient::islbRespondMore(const QModbusReply *reply)
         QDataStream in(lbResponseBuffer);
         in >> lbProg.progn >> lbProg.textsz >> lbProg.datasz >> lbProg.bsssz >>
             lbProg.textOffset >> lbProg.text >> lbProg.data >> lbProg.bss;
-        if (lbResponseBuffer.size() >= 96) {
+        if (len >= 97 && lbResponseBuffer.size() >= 96) {
             lbProg.textSha = lbResponseBuffer.mid(32, 32);
             lbProg.dataSha = lbResponseBuffer.mid(64, 32);
+        } else {
+            lbProg.textSha.clear();
+            lbProg.dataSha.clear();
         }
         emit isGetPlaceFinished(lbProg, lbDevice->errorString(), lbDevice->error());
         return false;
     }
     break;
     case plcprog:
-        lbDevice->setDeviceError(QString("%1%2 n%3")
-                                         .arg(lbPlcprogCompletedStr)
-                                         .arg(lberr)
-                                         .arg(devmsg)
-             , QModbusDevice::NoError);
+    {
+        QString message = QStringLiteral("%1%2").arg(lbPlcprogCompletedStr).arg(lberr);
+        if (!devmsg.isEmpty())
+            message += QStringLiteral(" ") + devmsg;
+        lbDevice->setDeviceError(message, QModbusDevice::NoError);
         return false;
-        break;
+    }
     default:
         break;
     }

@@ -39,12 +39,7 @@ private:
     int exitCode = 0;
     bool toolchainProgressShown = false;
     // void stop();
-    void setlbAddr(const QCommandLineParser &parser, LBclient* lbc,
-                   const QCommandLineOption &lbhostOption,
-                   const QCommandLineOption &lbYamlConfOption,
-                   const QCommandLineOption &lbMacOption,
-                   const QCommandLineOption &hostOption,
-                   const QCommandLineOption &lbInterfaceOption);
+    void setlbAddr(const QCommandLineParser &parser, LBclient* lbc);
 
     void printStatstr(const lbyaml::lbvarstat &statstr, lbyaml &yaml);
     void printlbHostMmap(const QMultiMap<QString, QString> &lbHostMmap);
@@ -54,6 +49,7 @@ private:
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
     void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
     void handleBuild(const QCommandLineParser &parser, const QStringList &args);
+    void handleUpload(const QCommandLineParser &parser, const QStringList &args);
     void handleYamlTest(const QCommandLineParser &parser, const QStringList &args);
     void finishToolchainProgress();
 

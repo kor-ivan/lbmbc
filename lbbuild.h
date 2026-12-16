@@ -93,8 +93,10 @@ public:
 public slots:
     void prepare(const lbbuild::request &req);
     void probe();
+    // textExtra добавляет резерв в .text (same-size workaround):
+    // образ дополняется нулями до sizes.text + textExtra.
     void link(quint32 textAddr, quint32 dataAddr,
-              quint32 bssAddr, quint32 textOffset);
+              quint32 bssAddr, quint32 textOffset, quint32 textExtra = 0);
 
 signals:
     void stageChanged(lbbuild::Stage stage);
@@ -164,6 +166,7 @@ private:
     quint32 m_linkData = 0;
     quint32 m_linkBss  = 0;
     quint32 m_linkOffset = 0;
+    quint32 m_linkTextExtra = 0;
 };
 
 Q_DECLARE_METATYPE(lbbuild::sizes)

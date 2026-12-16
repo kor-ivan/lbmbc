@@ -228,7 +228,8 @@ void lbbuild::probe()
 }
 
 void lbbuild::link(quint32 textAddr, quint32 dataAddr,
-                   quint32 bssAddr, quint32 textOffset)
+                   quint32 bssAddr, quint32 textOffset,
+                   quint32 textExtra)
 {
     if (m_phase != Phase::None) {
         QTimer::singleShot(0, this, [this]() {
@@ -250,6 +251,7 @@ void lbbuild::link(quint32 textAddr, quint32 dataAddr,
     m_linkData = dataAddr;
     m_linkBss = bssAddr;
     m_linkOffset = textOffset;
+    m_linkTextExtra = textExtra;
 
     QString error;
     if (!writeLinkerScript(textAddr, dataAddr, bssAddr, &error)) {
@@ -708,14 +710,15 @@ bool lbbuild::readImage(image *out, QString *error)
     };
 
     out->sz = m_sizes;
+    out->sz.text += m_linkTextExtra;
     out->textAddr = m_linkText;
     out->dataAddr = m_linkData;
     out->bssAddr = m_linkBss;
     out->textOffset = m_linkOffset;
 
-    if (!readPadded(QStringLiteral("text.bin"), m_sizes.text, &out->text))
+    if (!readPadded(QStringLiteral("text.bin"), out->sz.text, &out->text))
         return false;
-    if (!readPadded(QStringLiteral("data.bin"), m_sizes.data, &out->data))
+    if (!readPadded(QStringLiteral("data.bin"), out->sz.data, &out->data))
         return false;
 
     out->textSha = QCryptographicHash::hash(out->text, QCryptographicHash::Sha256);
@@ -768,6 +771,7 @@ void lbbuild::reset()
     m_linkData = 0;
     m_linkBss = 0;
     m_linkOffset = 0;
+    m_linkTextExtra = 0;
     m_prepared = false;
     m_probed = false;
 }
