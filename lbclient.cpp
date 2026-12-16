@@ -46,7 +46,7 @@ const QString LBclient::lbFsformatCompletedStr = "Timed out but maybe because fs
 const QString LBclient::lbIpv6LinkLocalStr = "The Link-Local IPv6 connection address must be specified together with the interface according to RFC 4291";
 const QString LBclient::lbDeviceNotConfigureStr = "Device is not configured";
 const QString LBclient::lbPlcprogErrorStr = "PLCPROG configuration error";
-const QString LBclient::lbPlcprogCompletedStr = "PLCPROG has completed, error code = ";
+const QString LBclient::lbPlcprogCompletedStr = "PLCPROG completed";
 
 
 LBclient::LBclient(QObject *parent) : QObject{parent}
@@ -1309,7 +1309,9 @@ bool LBclient::islbRespondMore(const QModbusReply *reply)
     break;
     case plcprog:
     {
-        QString message = QStringLiteral("%1%2").arg(lbPlcprogCompletedStr).arg(lberr);
+        QString message = QStringLiteral("%1 (status %2)")
+                              .arg(lbPlcprogCompletedStr)
+                              .arg(lberr);
         if (!devmsg.isEmpty())
             message += QStringLiteral(" ") + devmsg;
         lbDevice->setDeviceError(message, QModbusDevice::NoError);

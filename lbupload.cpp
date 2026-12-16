@@ -273,6 +273,7 @@ void lbupload::onProbeFinished(bool ok, const lbbuild::sizes &sz, const QString 
         return;
     }
 
+    emitLine(QStringLiteral("compiled successfully"));
     emitLine(QStringLiteral("sizes   : text=%1 data=%2 bss=%3 (0x%4/0x%5/0x%6)")
                  .arg(QString::number(sz.text),
                       QString::number(sz.data),
@@ -305,7 +306,7 @@ void lbupload::onGetPlaceFinished(const LBclient::program &prg, const QString &m
                  .arg(static_cast<int>(error))
                  .arg(message));
     emitLine(QStringLiteral("prg[%1] | sizes(t/d/b): %2 / %3 / %4 | offset: 0x%5 | "
-                            "addr(t/d/b): 0x%6 / 0x%7 / 0x%8 | textSha: %9 | dataSha: %10")
+                            "addr(t/d/b): 0x%6 / 0x%7 / 0x%8")
                  .arg(QString::number(prg.progn),
                       QString::number(prg.textsz),
                       QString::number(prg.datasz),
@@ -313,9 +314,13 @@ void lbupload::onGetPlaceFinished(const LBclient::program &prg, const QString &m
                       QString::number(prg.textOffset, 16),
                       QString::number(prg.text, 16),
                       QString::number(prg.data, 16),
-                      QString::number(prg.bss, 16),
-                      QString::fromLatin1(prg.textSha.toHex()),
-                      QString::fromLatin1(prg.dataSha.toHex())));
+                      QString::number(prg.bss, 16)));
+    if (!prg.textSha.isEmpty())
+        emitLine(QStringLiteral("textSha : %1")
+                     .arg(QString::fromLatin1(prg.textSha.toHex())));
+    if (!prg.dataSha.isEmpty())
+        emitLine(QStringLiteral("dataSha : %1")
+                     .arg(QString::fromLatin1(prg.dataSha.toHex())));
 
     m_prg = prg;
     m_builder->link(prg.text, prg.data, prg.bss, prg.textOffset, m_textExtra);
@@ -392,7 +397,7 @@ void lbupload::onExecuteFinished(const QString &message, const QModbusDevice::Er
         m_client->Execute();
     } else if (m_client->getlbKey() == LBclient::KeyProg) {
         finish(0, message.isEmpty()
-                      ? QStringLiteral("plcprog completed")
+                      ? QStringLiteral("PLCPROG completed (status 0)")
                       : message);
     }
     // KeyGetplace: link or retry is already running.
