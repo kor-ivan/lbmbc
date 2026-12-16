@@ -35,13 +35,8 @@ public:
     explicit lbupload(QObject *parent = nullptr);
     ~lbupload() override;
 
-    // Параметры соединения (совместимы с LBclient, чтобы console мог
-    // передавать их одинаково для любых клиентов).
-    bool setTCPaddr(const QString addr, const int port, const QString iface = QString());
-    bool setSerialAddr(const QString &portName, const int addr, int baudRate = 9600,
-                       int dataBits = 8, int parity = false, int stopBits = 1);
-    void setlbHost(const QString host, const QString filename, const QString iface = QString());
-    void setDebugMask(int mask);
+    // Владелец — lbupload; снаружи допустима только настройка до run().
+    LBclient *getLBclient() const { return m_client; }
 
     // База для относительных путей из progN/file (совместимость со старыми
     // конфигурациями).
@@ -51,7 +46,6 @@ public:
 
 signals:
     void outputLine(const QString &line);
-    void lbDebugMessage(const QString &message);
     void finished(int code);
 
 private slots:
@@ -68,8 +62,7 @@ private slots:
 
 private:
     bool resolveRequest(const request &req, lbbuild::request *out, QString *error);
-    void createClient();
-    void applyClientConfig();
+    void setupClient();
     void finish(int code, const QString &message = QString());
     void emitLine(const QString &line);
 
@@ -83,25 +76,6 @@ private:
     bool m_compileOnly = false;
     bool m_showBuildDir = false;
     bool m_done = false;
-
-    // Конфигурация LBclient, заданная из console.
-    bool m_hasDebug = false;
-    int m_debugMask = 0;
-    bool m_hasHost = false;
-    QString m_host;
-    QString m_yamlFile;
-    QString m_hostIface;
-    bool m_hasTcp = false;
-    QString m_tcpAddr;
-    int m_tcpPort = 502;
-    QString m_tcpIface;
-    bool m_hasSerial = false;
-    QString m_serialPort;
-    int m_serialAddr = 0;
-    int m_serialBaud = 9600;
-    int m_serialDataBits = 8;
-    int m_serialParity = 0;
-    int m_serialStopBits = 1;
 
     lbbuild::Stage m_lastStage = lbbuild::Stage::Idle;
 

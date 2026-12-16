@@ -4,45 +4,10 @@
 
 lbupload::lbupload(QObject *parent)
     : QObject{parent}
+    , m_client(new LBclient(this, QStringList{LBclient::KeyGetplace}, LBclient::MaintainTCP))
 {}
 
 lbupload::~lbupload() = default;
-
-bool lbupload::setTCPaddr(const QString addr, const int port, const QString iface)
-{
-    m_hasTcp = true;
-    m_tcpAddr = addr;
-    m_tcpPort = port;
-    m_tcpIface = iface;
-    return true;
-}
-
-bool lbupload::setSerialAddr(const QString &portName, const int addr, int baudRate,
-                             int dataBits, int parity, int stopBits)
-{
-    m_hasSerial = true;
-    m_serialPort = portName;
-    m_serialAddr = addr;
-    m_serialBaud = baudRate;
-    m_serialDataBits = dataBits;
-    m_serialParity = parity;
-    m_serialStopBits = stopBits;
-    return true;
-}
-
-void lbupload::setlbHost(const QString host, const QString filename, const QString iface)
-{
-    m_hasHost = true;
-    m_host = host;
-    m_yamlFile = filename;
-    m_hostIface = iface;
-}
-
-void lbupload::setDebugMask(int mask)
-{
-    m_hasDebug = true;
-    m_debugMask = mask;
-}
 
 void lbupload::setProgPath(const QString &path)
 {
@@ -74,8 +39,8 @@ bool lbupload::resolveRequest(const request &req, lbbuild::request *out, QString
     QString arch = req.arch;
 
     if (source.isEmpty()) {
-        const QString yamlFile = !req.yamlFile.isEmpty() ? req.yamlFile : m_yamlFile;
-        const QString yamlHost = !req.yamlHost.isEmpty() ? req.yamlHost : m_host;
+        const QString yamlFile = req.yamlFile;
+        const QString yamlHost = req.yamlHost;
 
         m_yaml = new lbyaml(yamlFile, lbyaml::file, this);
         if (m_yaml->getErr() != lbyaml::NoError) {
@@ -119,10 +84,8 @@ bool lbupload::resolveRequest(const request &req, lbbuild::request *out, QString
     return true;
 }
 
-void lbupload::createClient()
+void lbupload::setupClient()
 {
-    m_client = new LBclient(this, {"getplace"}, LBclient::MaintainTCP);
-    applyClientConfig();
     m_client->setAlglbplace();
 
     connect(m_client, &LBclient::isGetPlaceFinished,
@@ -131,23 +94,6 @@ void lbupload::createClient()
             this, &lbupload::onExecuteFinished);
     connect(m_client, &LBclient::lbDisconnect,
             this, &lbupload::onClientDisconnect);
-}
-
-void lbupload::applyClientConfig()
-{
-    if (m_hasDebug)
-        m_client->setDebugMask(m_debugMask);
-    connect(m_client, &LBclient::lbDebugMessage,
-            this, &lbupload::lbDebugMessage);
-
-    if (m_hasHost)
-        m_client->setlbHost(m_host, m_yamlFile, m_hostIface);
-    else if (m_hasTcp)
-        m_client->setTCPaddr(m_tcpAddr, m_tcpPort, m_tcpIface);
-
-    if (m_hasSerial)
-        m_client->setSerialAddr(m_serialPort, m_serialAddr, m_serialBaud,
-                                m_serialDataBits, m_serialParity, m_serialStopBits);
 }
 
 void lbupload::run(Mode mode, const lbupload::request &req)
@@ -171,7 +117,7 @@ void lbupload::run(Mode mode, const lbupload::request &req)
     emitLine(QStringLiteral("arch    : %1").arg(buildReq.arch));
 
     if (mode == Mode::Upload)
-        createClient();
+        setupClient();
 
     m_builder = new lbbuild(this);
     connect(m_builder, &lbbuild::outputLine, this, &lbupload::onBuilderOutput);

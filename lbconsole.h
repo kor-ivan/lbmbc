@@ -40,50 +40,18 @@ private:
     int exitCode = 0;
     bool toolchainProgressShown = false;
     // void stop();
-    template <typename T>
-    void setlbAddr(const QCommandLineParser &parser, T *lbc)
-    {
-        if (parser.isSet("debug")) {
-            QString valueStr = parser.value("debug");
 
-            LBclient::DebugMaskBit mask = LBclient::DebugResponseText;
+    struct SerialConfig {
+        QString portName;
+        int addr = 0;
+        int baudRate = 9600;
+        int dataBits = 8;
+        int parity = 0;
+        int stopBits = 1;
+    };
 
-            if (!valueStr.isEmpty()) {
-                bool ok;
-                int parsedMask = parser.value("debug").toInt(&ok, 0);
-                if (ok)
-                    mask = static_cast<LBclient::DebugMaskBit>(parsedMask);
-            }
-            lbc->setDebugMask(mask);
-            connect(lbc, &T::lbDebugMessage, this, [](const QString &message){
-                qDebug().noquote() << message;
-            });
-        }
-
-        QString host;
-        if (parser.isSet("mac"))
-            host = lbyaml::MacToIPv6(parser.value("mac"));
-        else
-            host = parser.value("ip");
-
-        if (parser.isSet("host")) {
-            if (parser.isSet("if"))
-                lbc->setlbHost(parser.value("host"), parser.value("yaml"), parser.value("if"));
-            else
-                lbc->setlbHost(parser.value("host"), parser.value("yaml"));
-        }
-        else if (parser.isSet("if") && !parser.isSet("port")) {
-            lbc->setTCPaddr(host, 502, parser.value("if"));
-        }
-        else if (!parser.isSet("port")) {
-            lbc->setTCPaddr(host, QUrl::fromUserInput(DefaultHost).port());
-        }
-
-        if (configureSerial(lbc, parser)) {
-            return;
-        }
-    }
-
+    void setlbAddr(const QCommandLineParser &parser, LBclient *lbc);
+    bool parseSerialConfig(const QCommandLineParser &parser, SerialConfig &config);
     void printStatstr(const lbyaml::lbvarstat &statstr, lbyaml &yaml);
     void printlbHostMmap(const QMultiMap<QString, QString> &lbHostMmap);
     void printlbVarMap(const QMap<QString, lbyaml::lbvar> &lbVarMap);
@@ -94,37 +62,6 @@ private:
     void handleBuildUpload(const QCommandLineParser &parser, const QStringList &args, bool upload);
     void handleYamlTest(const QCommandLineParser &parser);
     void finishToolchainProgress();
-
-    template <typename T>
-    bool configureSerial(T *client, const QCommandLineParser &parser){
-        QString portName;
-        int addr = 0;
-        QStringList parts;
-
-        if (!parseSerialArgs(parser, portName, addr, parts)) {
-            return false;
-        }
-
-        switch (parts.size()) {
-        case 1: // Указан только addr
-            client->setSerialAddr(portName, addr);
-            break;
-        case 2: // Указаны addr/baudRate
-            client->setSerialAddr(portName, addr, parts.at(1).toInt());
-            break;
-        case 3: // Указаны addr/baudRate/dataBits
-            client->setSerialAddr(portName, addr, parts.at(1).toInt(), parts.at(2).toInt());
-            break;
-        case 4: // Указаны addr/baudRate/dataBits/parity
-            client->setSerialAddr(portName, addr, parts.at(1).toInt(), parts.at(2).toInt(), parts.at(3).toInt());
-            break;
-        default: // Указаны все 5 параметров или более (лишние игнорируются)
-            client->setSerialAddr(portName, addr, parts.at(1).toInt(), parts.at(2).toInt(), parts.at(3).toInt(), parts.at(4).toInt());
-            break;
-        }
-
-        return true;
-    }
 
 private slots:
     void printOta(const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);

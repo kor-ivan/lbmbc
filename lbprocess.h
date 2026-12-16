@@ -21,8 +21,9 @@ public:
         firstBin
     };
 
-    explicit lbprocess(QObject *parent = nullptr, LBclient *lbc = nullptr, Strategy strat = onlyXZ);
+    explicit lbprocess(QObject *parent = nullptr, Strategy strat = onlyXZ);
     void run(processMode m = scan, const QStringList var = {});
+    LBclient *getLBclient() const { return plbc; }
     struct scaninfo{
         QString devtype = "unknown";
         QString mac = "unknown";
@@ -51,6 +52,7 @@ signals:
     void outOta(const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);
     void outMessage (const QString& lbstr, const QString& message, const QModbusDevice::Error error);
     void scanCompleted (const QMap<qsizetype, lbprocess::scaninfo>& scan);
+    void finished(int code);
 private:
     LBclient *plbc = nullptr;
     QMap<qsizetype, scaninfo> lbscanMap;
@@ -66,11 +68,13 @@ private:
     inline void preparationRestart();
     inline void preparationOtaCompl();
     inline bool nextOtaSlot();
+    void finish(int code, const QString &message = QString());
     int numOfVarRetries = 3;
     int cRetries = 0;
     QStringList scanVar;
     QList<qsizetype> checkOtaKeys(const QList<qsizetype> &otaKeys, const QList<qsizetype> &OtherOtaKeys);
     bool PreOtaSlotNotValid = false;
+    bool m_done = false;
     Strategy m_strategy;
 
 
@@ -80,6 +84,7 @@ private slots:
     void localMessage (const QString& lbstr, const QString& message, const QModbusDevice::Error error);
     void localExeCompl (const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);
     void localFinish (const QString& message, const QModbusDevice::Error error);
+    void onClientDisconnect (const QString& lbhost, const QString& message, const QModbusDevice::Error error);
 };
 
 #endif // LBPROCESS_H

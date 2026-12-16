@@ -30,6 +30,82 @@ lbconsole::~lbconsole()
 
 }
 
+bool lbconsole::parseSerialConfig(const QCommandLineParser &parser, SerialConfig &config)
+{
+    QStringList parts;
+    if (!parseSerialArgs(parser, config.portName, config.addr, parts))
+        return false;
+
+    switch (parts.size()) {
+    case 1: // Указан только addr
+        break;
+    case 2: // Указаны addr/baudRate
+        config.baudRate = parts.at(1).toInt();
+        break;
+    case 3: // Указаны addr/baudRate/dataBits
+        config.baudRate = parts.at(1).toInt();
+        config.dataBits = parts.at(2).toInt();
+        break;
+    case 4: // Указаны addr/baudRate/dataBits/parity
+        config.baudRate = parts.at(1).toInt();
+        config.dataBits = parts.at(2).toInt();
+        config.parity = parts.at(3).toInt();
+        break;
+    default: // Указаны все 5 параметров или более (лишние игнорируются)
+        config.baudRate = parts.at(1).toInt();
+        config.dataBits = parts.at(2).toInt();
+        config.parity = parts.at(3).toInt();
+        config.stopBits = parts.at(4).toInt();
+        break;
+    }
+
+    return true;
+}
+
+void lbconsole::setlbAddr(const QCommandLineParser &parser, LBclient *lbc)
+{
+    if (parser.isSet("debug")) {
+        QString valueStr = parser.value("debug");
+
+        LBclient::DebugMaskBit mask = LBclient::DebugResponseText;
+
+        if (!valueStr.isEmpty()) {
+            bool ok;
+            int parsedMask = parser.value("debug").toInt(&ok, 0);
+            if (ok)
+                mask = static_cast<LBclient::DebugMaskBit>(parsedMask);
+        }
+        lbc->setDebugMask(mask);
+        connect(lbc, &LBclient::lbDebugMessage, this, [](const QString &message){
+            qDebug().noquote() << message;
+        });
+    }
+
+    QString host;
+    if (parser.isSet("mac"))
+        host = lbyaml::MacToIPv6(parser.value("mac"));
+    else
+        host = parser.value("ip");
+
+    if (parser.isSet("host")) {
+        if (parser.isSet("if"))
+            lbc->setlbHost(parser.value("host"), parser.value("yaml"), parser.value("if"));
+        else
+            lbc->setlbHost(parser.value("host"), parser.value("yaml"));
+    }
+    else if (parser.isSet("if") && !parser.isSet("port")) {
+        lbc->setTCPaddr(host, 502, parser.value("if"));
+    }
+    else if (!parser.isSet("port")) {
+        lbc->setTCPaddr(host, QUrl::fromUserInput(DefaultHost).port());
+    }
+
+    SerialConfig config;
+    if (parseSerialConfig(parser, config))
+        lbc->setSerialAddr(config.portName, config.addr, config.baudRate,
+                           config.dataBits, config.parity, config.stopBits);
+}
+
 void lbconsole::implement()
 {
     // QCoreApplication::setApplicationVersion("v.0.0.1");
@@ -263,9 +339,6 @@ void lbconsole::implement()
         }else if (parser.positionalArguments().contains("scan") || parser.positionalArguments().contains("autoota") ||
                    parser.positionalArguments().contains("restartall")){
             qDebug().noquote()<<"scan";
-            LBclient *albc = new LBclient(this);
-            setlbAddr(parser, albc);
-            connect(albc, &LBclient::lbDisconnect, this, &lbconsole::printDisconnect);
             lbprocess::Strategy strat = lbprocess::onlyXZ;
             if (parser.isSet(lbStrategyOption)){
                 bool ok;
@@ -275,7 +348,8 @@ void lbconsole::implement()
                 }else
                     qDebug().noquote()<<"Strategy option is not valid";
             }
-            lbprocess *lbproc = new lbprocess(this, albc, strat);
+            lbprocess *lbproc = new lbprocess(this, strat);
+            setlbAddr(parser, lbproc->getLBclient());
             connect(lbproc, &lbprocess::outMessage, this, &lbconsole::printMessage);
             connect(lbproc, &lbprocess::scanCompleted, this,
                     [](const QMap<qsizetype, lbprocess::scaninfo>& scan){
@@ -285,13 +359,18 @@ void lbconsole::implement()
                 }
             }
             );
+            connect(lbproc, &lbprocess::finished, this,
+                    [this, lbproc](int code){
+                lbproc->deleteLater();
+                exitCode = code;
+                emit lbQuit();
+            });
             if (parser.positionalArguments().contains("autoota")){
                 // if (parser.isSet(lbFileNameOption)){
                 lbproc->setOtaPath(parser.value(lbFileNameOption));
                 if (parser.isSet(lbPreOtaKeys))
                     lbproc->setPreOtaSlot(parser.value(lbPreOtaKeys).split('/')); 
                 connect(lbproc, &lbprocess::outOta, this, &lbconsole::printOta);
-                connect(albc, &LBclient::destroyed, app, &QCoreApplication::quit, Qt::QueuedConnection);
                 lbproc->run(lbprocess::autoota);
             }else if (parser.positionalArguments().contains("scan")){
                 if (parser.positionalArguments().size()>1){
@@ -373,11 +452,14 @@ void lbconsole::implement()
             mbc->setTimeOut(parser.value(timeoutOption).toFloat() * 1000);
 
         if (parser.isSet("port")) {
-            if (!configureSerial(mbc, parser)) {
+            SerialConfig serial;
+            if (!parseSerialConfig(parser, serial)) {
                 delete mbc;
                 emit lbQuit();
                 return;
             }
+            mbc->setSerialAddr(serial.portName, serial.addr, serial.baudRate,
+                               serial.dataBits, serial.parity, serial.stopBits);
         } else {
             QUrl url = QUrl::fromUserInput(parser.value(hostOption));
             if (url.port() == -1) {
@@ -783,7 +865,7 @@ void lbconsole::handleBuildUpload(const QCommandLineParser &parser,
 
     auto *up = new lbupload(this);
     if (upload)
-        setlbAddr(parser, up);
+        setlbAddr(parser, up->getLBclient());
 
     connect(up, &lbupload::outputLine, this,
             [](const QString &line) { qDebug().noquote() << line; });

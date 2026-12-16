@@ -2,25 +2,44 @@
 #include "discover.h"
 #include <QDir>
 
-lbprocess::lbprocess(QObject *parent, LBclient *lbc, Strategy strat)
-    : QObject{parent}, plbc(lbc), m_strategy(strat)
+lbprocess::lbprocess(QObject *parent, Strategy strat)
+    : QObject{parent}, plbc(new LBclient(this)), m_strategy(strat)
 {
     plbc->setLbConn(LBclient::MaintainTCP);
+    connect(plbc, &LBclient::lbDisconnect, this, &lbprocess::onClientDisconnect);
 }
 
 void lbprocess::run(processMode m, const QStringList var)
 {
     if (PreOtaSlotNotValid){
-        emit outMessage("STOP preOtaSlot array not valid", "", QModbusDevice::NoError);
-        plbc->deleteLater();
+        emit outMessage(QStringLiteral("STOP preOtaSlot array not valid"), QString(), QModbusDevice::NoError);
+        finish(1);
         return;
     }
     mode = m;
     scanVar = var;
-    plbc->setQueryString({"set", "sys.bustab=1"});
+    plbc->setQueryString({QStringList{"set", "sys.bustab=1"}});
     connect(plbc, &LBclient::ExecuteCompleted, this, &lbprocess::localExeCompl);
     phase = setBustab;
     plbc->Execute();
+}
+
+void lbprocess::finish(int code, const QString &message)
+{
+    if (m_done)
+        return;
+    m_done = true;
+
+    if (!message.isEmpty())
+        emit outMessage(message, QString(), QModbusDevice::NoError);
+
+    if (plbc) {
+        plbc->disconnect(this);
+        plbc->deleteLater();
+        plbc = nullptr;
+    }
+
+    emit finished(code);
 }
 
 void lbprocess::setOtaPath(const QString &newOtaPath)
@@ -31,8 +50,10 @@ void lbprocess::setOtaPath(const QString &newOtaPath)
 
 void lbprocess::SendOneMessage(const QString &mess)
 {
+    if (m_done)
+        return;
     connect(plbc, &LBclient::ExecuteCompletedStr, this, &lbprocess::outMessage);
-    emit outMessage(mess, "", QModbusDevice::NoError);
+    emit outMessage(mess, QString(), QModbusDevice::NoError);
     disconnect(plbc, &LBclient::ExecuteCompletedStr, this, &lbprocess::outMessage);
 
 }
@@ -123,8 +144,7 @@ QList<qsizetype> lbprocess::checkOtaKeys(const QList<qsizetype> &otaKeys, const 
         if (containsAll){
             return OtherOtaKeys;
         }else{
-            SendOneMessage("END preOtaSlot array not valid");
-            plbc->deleteLater();
+            SendOneMessage(QStringLiteral("END preOtaSlot array not valid"));
             return QList<qsizetype>();
         }
     }
@@ -147,7 +167,7 @@ void lbprocess::setPreOtaSlot(const QStringList &otaslots)
             preOtaKeys.append(value);
         } else {
             PreOtaSlotNotValid = true;
-            emit outMessage("preOtaSlot array not valid", "", QModbusDevice::NoError);
+            emit outMessage(QStringLiteral("preOtaSlot array not valid"), QString(), QModbusDevice::NoError);
             return;
         }
     }
@@ -156,16 +176,22 @@ void lbprocess::setPreOtaSlot(const QStringList &otaslots)
 
 void lbprocess::processOta(const QString &lbhost, const QStringList &result, const QString &message, const QModbusDevice::Error error)
 {
+    if (m_done)
+        return;
     emit outOta(lbhost, result, message, error);
 }
 
 void lbprocess::processMessage(const QString &lbstr, const QString &message, const QModbusDevice::Error error)
 {
+    if (m_done)
+        return;
     emit outMessage(lbstr, message, error);
 }
 
 void lbprocess::localMessage(const QString &lbstr, const QString &message, const QModbusDevice::Error error)
 {
+    if (m_done)
+        return;
     if(error==QModbusDevice::NoError){
         // qDebug()<<lbstr;
         scaninfo inf;
@@ -200,6 +226,8 @@ void lbprocess::localMessage(const QString &lbstr, const QString &message, const
 
 void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, const QString &message, const QModbusDevice::Error error)
 {
+    if (m_done)
+        return;
     // qDebug()<<message<<error;
     scaninfo inf;
     switch (phase) {
@@ -212,7 +240,7 @@ void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, 
             phase = logBustab;
             plbc->Execute();
         }else
-            plbc->deleteLater();
+            finish(1, message);
         break;
     case getSysvar:
         if (error != QModbusDevice::NoError && cRetries < numOfVarRetries){
@@ -236,11 +264,14 @@ void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, 
                 emit scanCompleted(lbscanMap);
                 switch (mode) {
                 case scan:
-                    plbc->deleteLater();
+                    finish(0);
                     break;
                 case autoota:
                     lbotaKeys = checkOtaKeys(lbscanMap.keys(), preOtaKeys);
-                    if (lbotaKeys.isEmpty()) break;
+                    if (lbotaKeys.isEmpty()) {
+                        finish(preOtaKeys.isEmpty() ? 0 : 1);
+                        break;
+                    }
                     ri_lbota = lbotaKeys.rbegin();
                     phase = ota;
                     connect(plbc, &LBclient::ExecuteCompleted, this, &lbprocess::processOta);
@@ -256,10 +287,13 @@ void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, 
                     }
                     break;
                 case restartall:
-                    SendOneMessage("Start reboot all...");
+                    SendOneMessage(QStringLiteral("Start reboot all..."));
                     phase = reboot;
                     lbotaKeys = checkOtaKeys(lbscanMap.keys(), preOtaKeys);
-                    if (lbotaKeys.isEmpty()) break;
+                    if (lbotaKeys.isEmpty()) {
+                        finish(preOtaKeys.isEmpty() ? 0 : 1);
+                        break;
+                    }
                     ri_lbota = lbotaKeys.rbegin();
                     plbc->setQueryString({"restart"});
                     preparationRestart();
@@ -277,8 +311,8 @@ void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, 
             preparationRestart();
             plbc->Execute();
         }else{
-            SendOneMessage("END");
-            plbc->deleteLater();
+            SendOneMessage(QStringLiteral("END"));
+            finish(0);
         }
         break;
     default:
@@ -289,6 +323,8 @@ void lbprocess::localExeCompl(const QString &lbhost, const QStringList &result, 
 
 void lbprocess::localFinish(const QString &message, const QModbusDevice::Error error)
 {
+        if (m_done)
+            return;
         // qDebug()<<lbscanMap;
         switch (phase) {
         case logBustab:
@@ -307,7 +343,8 @@ void lbprocess::localFinish(const QString &message, const QModbusDevice::Error e
                 disconnect(plbc, &LBclient::ExecuteFinished, this, &lbprocess::localFinish);
                 connect(plbc, &LBclient::ExecuteCompleted, this, &lbprocess::localExeCompl);
                 plbc->Execute();
-            }
+            }else
+                finish(1, message);
             break;
         case ota:
             if (error != QModbusDevice::NoError){
@@ -333,6 +370,16 @@ void lbprocess::localFinish(const QString &message, const QModbusDevice::Error e
         default:
             break;
         }
+}
+
+void lbprocess::onClientDisconnect(const QString &lbhost, const QString &message, const QModbusDevice::Error error)
+{
+    Q_UNUSED(lbhost);
+    if (m_done)
+        return;
+    if (!message.isEmpty())
+        emit outMessage(message, message, error);
+    finish(1);
 }
 
 QDebug operator<<(QDebug out, const lbprocess::scaninfo& inf){
