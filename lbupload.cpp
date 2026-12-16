@@ -156,9 +156,6 @@ void lbupload::run(Mode mode, const lbupload::request &req)
     m_done = false;
     m_lastStage = lbbuild::Stage::Idle;
     m_textExtra = 0;
-    m_disconnectPending = false;
-    m_disconnectMessage.clear();
-    m_disconnectError = QModbusDevice::NoError;
 
     lbbuild::request buildReq;
     QString error;
@@ -405,20 +402,5 @@ void lbupload::onClientDisconnect(const QString &lbhost, const QString &message,
                                   const QModbusDevice::Error error)
 {
     Q_UNUSED(lbhost);
-    m_disconnectMessage = message;
-    m_disconnectError = error;
-    if (m_disconnectPending)
-        return;
-    m_disconnectPending = true;
-    // QModbusTcpClient emits stateChanged(UnconnectedState) before
-    // errorOccurred(), so the first lbDisconnect may still carry an
-    // empty message. A queued call lets the final error arrive first.
-    QMetaObject::invokeMethod(this, &lbupload::finishPendingDisconnect,
-                              Qt::QueuedConnection);
-}
-
-void lbupload::finishPendingDisconnect()
-{
-    finish(m_disconnectError == QModbusDevice::NoError ? 0 : 1,
-           m_disconnectMessage);
+    finish(error == QModbusDevice::NoError ? 0 : 1, message);
 }

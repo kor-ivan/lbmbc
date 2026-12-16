@@ -164,6 +164,7 @@ void LBclient::Execute()
         emit lbDisconnect(lbhost, lbDeviceNotConfigureStr, QModbusDevice::ConfigurationError);
         return;
     }
+    m_pendingStop = 0;
     if (!lbVectorRequest.isEmpty()){
         lbResponseBuffer.clear();
         lbVectorRequest.clear();
@@ -355,7 +356,32 @@ void LBclient::Stoping()
     if (otafile && otafile->isOpen())
         otafile->close();
     FirmwarePackage::remove(firmware);
-    emit lbDisconnect(lbhost, lbDevice->errorString(), lbDevice->error());
+
+    if (!lbDevice)
+        return;
+
+    // QModbusTcpClient emits stateChanged(UnconnectedState) before
+    // errorOccurred(). Defer a disconnect without error to let the final
+    // error state arrive; a real error is emitted immediately.
+    if (lbDevice->error() != QModbusDevice::NoError) {
+        m_pendingStop = 0;
+        emit lbDisconnect(lbhost, lbDevice->errorString(), lbDevice->error());
+        return;
+    }
+
+    if (m_pendingStop != 0)
+        return;
+
+    const quint64 token = ++m_stopTokenCounter;
+    m_pendingStop = token;
+    QMetaObject::invokeMethod(this, [this, token]() {
+        if (m_pendingStop != token)
+            return;
+        m_pendingStop = 0;
+        if (!lbDevice)
+            return;
+        emit lbDisconnect(lbhost, lbDevice->errorString(), lbDevice->error());
+    }, Qt::QueuedConnection);
 }
 
 void LBclient::Run()
@@ -597,6 +623,7 @@ void LBclient::insertQuint32(QByteArray &qba, qsizetype pos, qsizetype data)
 
 void LBclient::resetDevice()
 {
+    m_pendingStop = 0;
     if (!lbDevice)
         return;
 

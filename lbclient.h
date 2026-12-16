@@ -226,6 +226,8 @@ private:
     QByteArray lbResponseBuffer;
     QByteArray lbResponseSHA;
     QJsonObject lbRequestQjo;
+    quint64 m_pendingStop = 0;
+    quint64 m_stopTokenCounter = 0;
 
     void createlbRequest(QByteArray lbJsonStr);
     qsizetype lbWrapSlot(qsizetype pos, qsizetype len, QByteArray& arr, const qsizetype lev = 0);

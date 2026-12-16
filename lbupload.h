@@ -65,7 +65,6 @@ private slots:
     void onExecuteFinished(const QString &message, const QModbusDevice::Error error);
     void onClientDisconnect(const QString &lbhost, const QString &message,
                             const QModbusDevice::Error error);
-    void finishPendingDisconnect();
 
 private:
     bool resolveRequest(const request &req, lbbuild::request *out, QString *error);
@@ -110,9 +109,6 @@ private:
     lbbuild::sizes m_sizes;
     quint32 m_textExtra = 0;
     LBclient::program m_prg;
-    bool m_disconnectPending = false;
-    QString m_disconnectMessage;
-    QModbusDevice::Error m_disconnectError = QModbusDevice::NoError;
 };
 
 #endif // LBUPLOAD_H
