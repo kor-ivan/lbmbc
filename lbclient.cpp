@@ -550,12 +550,12 @@ void LBclient::setlbBase(const QString str)
         // lbDevice->setEnablePassTimeOut(true);
         lbType.alg = lbcmd;
     }
-    else if (lbKey == KeyGetplace)
-        lbType.alg = lbplace;
-    else if (lbKey == KeyLoad)
-        lbType.alg = lbload;
-    else if (lbKey == KeyProg)
-        lbType.alg = lbprog;
+    // else if (lbKey == KeyGetplace)
+    //     lbType.alg = lbplace;
+    // else if (lbKey == KeyLoad)
+    //     lbType.alg = lbload;
+    // else if (lbKey == KeyProg)
+    //     lbType.alg = lbprog;
     else{
         lbType.alg = lbcmd;
         // lbDevice->setTimeout((!lbType.slot.isEmpty())?lbOtaSlotTimeout:lbDefaultTimeout);
@@ -610,6 +610,21 @@ void LBclient::resetDevice()
     lbDevice->disconnectDevice();
     lbDevice->deleteLater();
     lbDevice = nullptr;
+}
+
+void LBclient::setAlglbplace()
+{
+    lbType.alg = lbplace;
+}
+
+void LBclient::setAlglbload()
+{
+    lbType.alg = lbload;
+}
+
+void LBclient::setAlglbprog()
+{
+    lbType.alg = lbprog;
 }
 
 void LBclient::setLbPlace(const quint32 &newProg, const quint32 &newText, const quint32 &newData, const quint32 &newBss)

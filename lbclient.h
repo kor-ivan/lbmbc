@@ -4,7 +4,6 @@
 #include <QObject>
 #include <QUrl>
 #include <QtSerialBus/QModbusTcpClient>
-//#include <QVariant>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QCryptographicHash>
@@ -16,11 +15,15 @@
 #include "firmwarepackage.h"
 #include "lbbuild.h"
 
+class lbupload;
 
 class LBMBC_EXPORT LBclient : public QObject
 {
 
     Q_OBJECT
+
+    friend class lbupload;
+
 public:
     enum lbConnection{
         NotMaintainTCP,
@@ -109,9 +112,6 @@ public:
         QByteArray dataSha;
     };
 
-    void setLbPlace(const quint32 &newProg, const quint32 &newText, const quint32 &newData, const quint32 &newBss);
-    void setLbImage(const lbbuild::image &img);
-    void setLbProg(const quint32 &newProg);
 
 signals:
     void ExecuteCompleted (const QString& lbhost, const QStringList& result, const QString& message, const QModbusDevice::Error error);
@@ -275,6 +275,13 @@ private:
     place lbPlace;
     program lbProg;
     QByteArray lbImage;
+
+    void setAlglbplace();
+    void setAlglbload();
+    void setAlglbprog();
+    void setLbPlace(const quint32 &newProg, const quint32 &newText, const quint32 &newData, const quint32 &newBss);
+    void setLbImage(const lbbuild::image &img);
+    void setLbProg(const quint32 &newProg);
 };
 
 #endif // LBCLIENT_H

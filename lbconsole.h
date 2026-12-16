@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QCoreApplication>
+#include <QDebug>
 // #include <QModbusDevice>
 #include <QCommandLineParser>
 #include "lbclient.h"
@@ -39,7 +40,49 @@ private:
     int exitCode = 0;
     bool toolchainProgressShown = false;
     // void stop();
-    void setlbAddr(const QCommandLineParser &parser, LBclient* lbc);
+    template <typename T>
+    void setlbAddr(const QCommandLineParser &parser, T *lbc)
+    {
+        if (parser.isSet("debug")) {
+            QString valueStr = parser.value("debug");
+
+            LBclient::DebugMaskBit mask = LBclient::DebugResponseText;
+
+            if (!valueStr.isEmpty()) {
+                bool ok;
+                int parsedMask = parser.value("debug").toInt(&ok, 0);
+                if (ok)
+                    mask = static_cast<LBclient::DebugMaskBit>(parsedMask);
+            }
+            lbc->setDebugMask(mask);
+            connect(lbc, &T::lbDebugMessage, this, [](const QString &message){
+                qDebug().noquote() << message;
+            });
+        }
+
+        QString host;
+        if (parser.isSet("mac"))
+            host = lbyaml::MacToIPv6(parser.value("mac"));
+        else
+            host = parser.value("ip");
+
+        if (parser.isSet("host")) {
+            if (parser.isSet("if"))
+                lbc->setlbHost(parser.value("host"), parser.value("yaml"), parser.value("if"));
+            else
+                lbc->setlbHost(parser.value("host"), parser.value("yaml"));
+        }
+        else if (parser.isSet("if") && !parser.isSet("port")) {
+            lbc->setTCPaddr(host, 502, parser.value("if"));
+        }
+        else if (!parser.isSet("port")) {
+            lbc->setTCPaddr(host, QUrl::fromUserInput(DefaultHost).port());
+        }
+
+        if (configureSerial(lbc, parser)) {
+            return;
+        }
+    }
 
     void printStatstr(const lbyaml::lbvarstat &statstr, lbyaml &yaml);
     void printlbHostMmap(const QMultiMap<QString, QString> &lbHostMmap);
@@ -48,9 +91,8 @@ private:
     QString formatList(const QList<QStringList> &list);
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
     void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
-    void handleBuild(const QCommandLineParser &parser, const QStringList &args);
-    void handleUpload(const QCommandLineParser &parser, const QStringList &args);
-    void handleYamlTest(const QCommandLineParser &parser, const QStringList &args);
+    void handleBuildUpload(const QCommandLineParser &parser, const QStringList &args, bool upload);
+    void handleYamlTest(const QCommandLineParser &parser);
     void finishToolchainProgress();
 
     template <typename T>

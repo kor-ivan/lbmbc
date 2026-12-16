@@ -36,6 +36,7 @@ add_library(lbmbc_lib SHARED
   lbmbc_global.h
   firmwarepackage.h firmwarepackage.cpp
   GenerateVersion.cmake
+  lbupload.h lbupload.cpp
 )
 add_subdirectory(external/yaml-cpp)
 target_link_libraries(lbmbc_lib PUBLIC yaml-cpp::yaml-cpp)
