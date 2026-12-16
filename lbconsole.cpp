@@ -61,7 +61,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("scan", "Reads the configuration of all PLC modules, need --ip or --host or --mac option");
     parser.addPositionalArgument("gethosts", "Outputs all PLC names and mac addresses specified in the Yaml file options --yaml");
     parser.addPositionalArgument("getvar", "Provides an analysis of Yaml variables in the host specified in the --host option");
-    parser.addPositionalArgument("test", "YAML test: test --host NAME --test N [--prog-path DIR] [--yaml conf.yml]");
+    parser.addPositionalArgument("test", "YAML test: test --host NAME --prog N [--prog-path DIR] [--yaml conf.yml]");
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install, path, remove");
     parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
     parser.addPositionalArgument("upload", "Compile and upload a C program to Logic Box PLC");
@@ -105,8 +105,6 @@ void lbconsole::implement()
                                          "Debug bitmask: 1=text response, 2=hex response, 4=json diagnostics, 8=full statistics (Default: 1)",
                                          "mask");
     parser.addOption(lbDebugMaskOption);
-    QCommandLineOption lbTest("test","Logic Box test option","num");
-    parser.addOption(lbTest);
     QCommandLineOption lbProgOption("prog", "Logic Box program number", "num");
     parser.addOption(lbProgOption);
     QCommandLineOption tcFromOption("from", "Install the toolchain from a local archive", "path");
@@ -695,8 +693,8 @@ void lbconsole::handleToolchain(const QCommandLineParser &parser, const QStringL
 
 void lbconsole::handleYamlTest(const QCommandLineParser &parser)
 {
-    if (!parser.isSet("test")) {
-        qDebug().noquote() << "usage: lbmbc test --host NAME --test N"
+    if (!parser.isSet("prog")) {
+        qDebug().noquote() << "usage: lbmbc test --host NAME --prog N"
                               " [--prog-path DIR] [--yaml conf.yml]";
         exitCode = 1;
         emit lbQuit();
@@ -704,9 +702,9 @@ void lbconsole::handleYamlTest(const QCommandLineParser &parser)
     }
 
     bool ok = false;
-    const int num = parser.value("test").toInt(&ok);
+    const int num = parser.value("prog").toInt(&ok);
     if (!ok) {
-        qDebug().noquote() << "error: invalid program number:" << parser.value("test");
+        qDebug().noquote() << "error: invalid program number:" << parser.value("prog");
         exitCode = 1;
         emit lbQuit();
         return;
