@@ -31,6 +31,7 @@ add_library(lbmbc_lib SHARED
   lbconsole.h lbconsole.cpp
   lbprocess.h lbprocess.cpp
   lbtoolchain.h lbtoolchain.cpp
+  lbtoolchain.qrc
   lbbuild.h lbbuild.cpp lbbuild.qrc
   version.h.in
   lbmbc_global.h

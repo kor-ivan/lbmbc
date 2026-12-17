@@ -1,0 +1,6 @@
+<!DOCTYPE RCC>
+<RCC>
+  <qresource prefix="/lbtoolchain">
+    <file alias="toolchain.json">resources/lbtoolchain/toolchain.json</file>
+  </qresource>
+</RCC>

@@ -22,26 +22,44 @@ namespace {
 
 // --- закреплённая версия ------------------------------------------------
 
-inline QString tcUrl()
+struct ToolchainConfig {
+    QString url;
+    QString sha256;
+    QString version;
+    QString rootDir;
+    QString gccNeed;
+    qint64 archiveSize = 0;
+    qint64 unpackedSize = 0;
+};
+
+ToolchainConfig loadToolchainConfig()
 {
-    return QStringLiteral(
-        "https://github.com/espressif/crosstool-NG/releases/download/"
-        "esp-13.2.0_20240530/"
-        "xtensa-esp-elf-13.2.0_20240530-x86_64-w64-mingw32_hotfix.zip");
+    ToolchainConfig config;
+
+    QFile file(QStringLiteral(":/lbtoolchain/toolchain.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return config;
+
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return config;
+
+    const QJsonObject obj = doc.object();
+    config.url = obj.value(QStringLiteral("url")).toString();
+    config.sha256 = obj.value(QStringLiteral("sha256")).toString();
+    config.version = obj.value(QStringLiteral("version")).toString();
+    config.rootDir = obj.value(QStringLiteral("rootDir")).toString();
+    config.gccNeed = obj.value(QStringLiteral("gccNeed")).toString();
+    config.archiveSize = static_cast<qint64>(obj.value(QStringLiteral("archiveSize")).toDouble());
+    config.unpackedSize = static_cast<qint64>(obj.value(QStringLiteral("unpackedSize")).toDouble());
+    return config;
 }
 
-inline QString tcSha256()
+const ToolchainConfig &tc()
 {
-    return QStringLiteral(
-        "155ee97b531236e6a7c763395c68ca793e55e74d2cb4d38a23057a153e01e7d0");
+    static const ToolchainConfig config = loadToolchainConfig();
+    return config;
 }
-
-inline QString tcVersion() { return QStringLiteral("esp-13.2.0_20240530"); }
-inline QString tcRootDir() { return QStringLiteral("xtensa-esp-elf"); }
-inline QString tcGccNeed() { return QStringLiteral("13.2.0"); }
-
-constexpr qint64 tcArchiveSize  = 269831985;   // 257 МиБ
-constexpr qint64 tcUnpackedSize = 889452356;   // 848 МиБ
 
 // Размер порции при чтении локального архива: не блокируем цикл событий
 // дольше, чем на несколько миллисекунд.
@@ -114,8 +132,8 @@ bool lbtoolchain::isBusy() const
 
 // --- публичное API ------------------------------------------------------
 
-QString lbtoolchain::version()  { return tcVersion(); }
-QString lbtoolchain::gccNeed()  { return tcGccNeed(); }
+QString lbtoolchain::version()  { return tc().version; }
+QString lbtoolchain::gccNeed()  { return tc().gccNeed; }
 
 QString lbtoolchain::cacheRoot()
 {
@@ -133,12 +151,12 @@ QString lbtoolchain::cacheRoot()
 
 QString lbtoolchain::installDir()
 {
-    return cacheRoot() + QLatin1Char('/') + tcVersion();
+    return cacheRoot() + QLatin1Char('/') + tc().version;
 }
 
 QString lbtoolchain::binDir()
 {
-    return installDir() + QLatin1Char('/') + tcRootDir() + QStringLiteral("/bin");
+    return installDir() + QLatin1Char('/') + tc().rootDir + QStringLiteral("/bin");
 }
 
 QString lbtoolchain::archivePath()
@@ -148,7 +166,7 @@ QString lbtoolchain::archivePath()
 #else
     const QString platform = QStringLiteral("linux-x86_64");
 #endif
-    return cacheRoot() + QLatin1Char('/') + tcVersion()
+    return cacheRoot() + QLatin1Char('/') + tc().version
            + QLatin1Char('-') + platform + QStringLiteral(".zip");
 }
 
@@ -263,7 +281,7 @@ void lbtoolchain::install(const lbtoolchain::request &req)
     }
 
     const QStorageInfo si(cacheRoot());
-    const qint64 need = tcArchiveSize + tcUnpackedSize + (64LL << 20);
+    const qint64 need = tc().archiveSize + tc().unpackedSize + (64LL << 20);
     if (si.isValid() && si.bytesAvailable() >= 0 && si.bytesAvailable() < need) {
         const QString msg =
             QStringLiteral("not enough disk space in %1: need %2 MiB, have %3 MiB")
@@ -313,7 +331,7 @@ void lbtoolchain::startDownload()
         return;
     }
 
-    QNetworkRequest request{QUrl(m_request.url.isEmpty() ? tcUrl() : m_request.url)};
+    QNetworkRequest request{QUrl(m_request.url.isEmpty() ? tc().url : m_request.url)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("lbmbc"));
@@ -385,12 +403,12 @@ void lbtoolchain::onDownloadFinished()
     const QString got = m_hash
                             ? QString::fromLatin1(m_hash->result().toHex())
                             : QString();
-    if (got.compare(tcSha256(), Qt::CaseInsensitive) != 0) {
+    if (got.compare(tc().sha256, Qt::CaseInsensitive) != 0) {
         // m_archive указывает на .part, помечаем как скачанный, чтобы
         // cleanInstallArtifacts() удалил недокачанный файл.
         m_downloaded = true;
         installFailed(QStringLiteral("sha256 mismatch: expected %1, got %2")
-                          .arg(tcSha256(), got));
+                          .arg(tc().sha256, got));
         return;
     }
 
@@ -447,9 +465,9 @@ void lbtoolchain::onHashStep()
     }
 
     const QString got = QString::fromLatin1(m_hash->result().toHex());
-    if (got.compare(tcSha256(), Qt::CaseInsensitive) != 0) {
+    if (got.compare(tc().sha256, Qt::CaseInsensitive) != 0) {
         installFailed(QStringLiteral("sha256 mismatch: expected %1, got %2")
-                          .arg(tcSha256(), got));
+                          .arg(tc().sha256, got));
         return;
     }
 
@@ -542,7 +560,7 @@ void lbtoolchain::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatu
             return;
         }
 
-        const QString tmpBin = m_tmp + QLatin1Char('/') + tcRootDir()
+        const QString tmpBin = m_tmp + QLatin1Char('/') + tc().rootDir
                                + QStringLiteral("/bin");
         const QString gcc = gccPath(tmpBin, kArch());
         if (!QFileInfo::exists(gcc)) {
@@ -559,7 +577,7 @@ void lbtoolchain::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatu
     case ProcessStep::ValidateGcc: {
         const QString verOut = QString::fromLocal8Bit(out).trimmed();
         if (exitStatus != QProcess::NormalExit || exitCode != 0
-            || !verOut.contains(tcGccNeed())) {
+            || !verOut.contains(tc().gccNeed)) {
             installFailed(QStringLiteral("unexpected gcc version: %1")
                               .arg(verOut.section(QLatin1Char('\n'), 0, 0)));
             return;
@@ -584,9 +602,9 @@ void lbtoolchain::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatu
             if (m_status.gccVersion.isEmpty()) {
                 m_status.error = QStringLiteral("cannot parse gcc version from: %1")
                                      .arg(verOut.section(QLatin1Char('\n'), 0, 0));
-            } else if (m_status.gccVersion != tcGccNeed()) {
+            } else if (m_status.gccVersion != tc().gccNeed) {
                 m_status.error = QStringLiteral("wrong gcc version: %1 (expected %2)")
-                                     .arg(m_status.gccVersion, tcGccNeed());
+                                     .arg(m_status.gccVersion, tc().gccNeed);
             } else {
                 m_status.installed = true;
             }
@@ -605,9 +623,9 @@ void lbtoolchain::commitInstall()
     emit stageChanged(Stage::Committing);
 
     QJsonObject mark;
-    mark.insert(QStringLiteral("version"), tcVersion());
-    mark.insert(QStringLiteral("sha256"), tcSha256());
-    mark.insert(QStringLiteral("gcc"), tcGccNeed());
+    mark.insert(QStringLiteral("version"), tc().version);
+    mark.insert(QStringLiteral("sha256"), tc().sha256);
+    mark.insert(QStringLiteral("gcc"), tc().gccNeed);
     mark.insert(QStringLiteral("installedAt"),
                 QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
@@ -692,7 +710,7 @@ void lbtoolchain::verify()
 {
     if (m_operation != Operation::None) {
         status st;
-        st.version = tcVersion();
+        st.version = tc().version;
         st.binDir  = binDir();
         st.error   = QStringLiteral("toolchain is busy");
         QTimer::singleShot(0, this, [this, st]() {
@@ -703,7 +721,7 @@ void lbtoolchain::verify()
 
     m_operation = Operation::Verify;
     m_status = status{};
-    m_status.version = tcVersion();
+    m_status.version = tc().version;
     m_status.binDir  = binDir();
 
     const QString gcc = gccPath(m_status.binDir, kArch());
