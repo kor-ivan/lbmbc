@@ -1277,7 +1277,7 @@ bool LBclient::islbRespondMore(const QModbusReply *reply)
             SendAfterRequest(logmore);
             return true;
         }else{
-            QString m_logstr = devmsg.removeFirst().removeLast().removeLast().trimmed();
+            QString m_logstr = devmsg.removeFirst().removeLast().trimmed();
             if (len < MaxLenLog){
                 logstr += m_logstr;
                 emit ExecuteCompletedStr(logstr,lbDevice->errorString(), lbDevice->error());
