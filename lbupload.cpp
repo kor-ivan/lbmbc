@@ -2,6 +2,9 @@
 
 #include "lbyaml.h"
 
+#include <QDir>
+#include <QSet>
+
 lbupload::lbupload(QObject *parent)
     : QObject{parent}
     , m_client(new LBclient(this, QStringList{LBclient::KeyGetplace}, LBclient::MaintainTCP))
@@ -98,10 +101,132 @@ void lbupload::setupClient()
 
 void lbupload::run(Mode mode, const lbupload::request &req)
 {
+    if (mode == Mode::UploadAll) {
+        if (!prepareBatch(req))
+            return;
+        if (!m_clientSetup) {
+            setupClient();
+            m_clientSetup = true;
+        }
+        startNextBatch();
+        return;
+    }
+
+    m_batchMode = false;
+    beginProgram(mode, req);
+}
+
+bool lbupload::prepareBatch(const request &req)
+{
+    m_batchMode = true;
+    m_batchRequest = req;
+    m_batchQueue.clear();
+    m_batchIndex = 0;
+    m_batchTotal = 0;
+
+    if (!req.progPath.isEmpty())
+        m_progPath = req.progPath;
+
+    if (req.yamlHost.isEmpty()) {
+        finish(1, QStringLiteral("error: host is not set (use --host)"));
+        return false;
+    }
+
+    lbyaml yaml(req.yamlFile, lbyaml::file);
+    if (yaml.getErr() != lbyaml::NoError) {
+        finish(1, QStringLiteral("error: ") + yaml.getErr());
+        return false;
+    }
+    yaml.setlbhost(req.yamlHost);
+    if (!m_progPath.isEmpty())
+        yaml.setProgPath(m_progPath);
+
+    QList<quint32> progs;
+    QSet<quint32> seen;
+
+    if (req.prog.isEmpty()) {
+        const QMap<quint32, QList<lbyaml::tasks>> tasks = yaml.getTasks();
+        for (auto it = tasks.cbegin(); it != tasks.cend(); ++it) {
+            for (const lbyaml::tasks &task : it.value()) {
+                const quint32 num = task.prg.num;
+                if (seen.contains(num))
+                    continue;
+                seen.insert(num);
+                if (!task.prg.enable) {
+                    emitLine(QStringLiteral("skipping disabled prog%1").arg(num));
+                    continue;
+                }
+                progs.append(num);
+            }
+        }
+    } else {
+        const QStringList parts = req.prog.split(QLatin1Char('/'));
+        for (const QString &part : parts) {
+            const QString value = part.trimmed();
+            bool ok = false;
+            const int parsed = value.toInt(&ok);
+            if (value.isEmpty() || !ok || parsed < 0) {
+                finish(1, QStringLiteral("error: invalid program number: %1").arg(value));
+                return false;
+            }
+            const quint32 num = static_cast<quint32>(parsed);
+            if (seen.contains(num))
+                continue;
+            seen.insert(num);
+            progs.append(num);
+        }
+    }
+
+    if (progs.isEmpty()) {
+        finish(1, QStringLiteral("error: no programs to upload for host %1")
+                      .arg(req.yamlHost));
+        return false;
+    }
+
+    for (const quint32 num : progs) {
+        QString progError;
+        const QString source = yaml.getProg(static_cast<int>(num), &progError);
+        if (source.isEmpty()) {
+            finish(1, QStringLiteral("error: ") + progError);
+            return false;
+        }
+    }
+
+    m_batchQueue = progs;
+    m_batchTotal = progs.size();
+    return true;
+}
+
+void lbupload::startNextBatch()
+{
+    if (m_batchQueue.isEmpty()) {
+        finish(0);
+        return;
+    }
+
+    const quint32 prog = m_batchQueue.takeFirst();
+    ++m_batchIndex;
+    emitLine(QStringLiteral("=== uploadall: prog%1 (%2/%3) ===")
+                 .arg(prog)
+                 .arg(m_batchIndex)
+                 .arg(m_batchTotal));
+
+    request req = m_batchRequest;
+    req.prog = QString::number(prog);
+    if (!req.buildDir.isEmpty())
+        req.buildDir = QDir(req.buildDir).absoluteFilePath(QStringLiteral("prog%1").arg(prog));
+
+    beginProgram(Mode::Upload, req);
+}
+
+void lbupload::beginProgram(Mode mode, const lbupload::request &req)
+{
     m_mode = mode;
     m_done = false;
     m_lastStage = lbbuild::Stage::Idle;
     m_textExtra = 0;
+    m_sizes = {};
+    m_prg = {};
 
     lbbuild::request buildReq;
     QString error;
@@ -116,8 +241,14 @@ void lbupload::run(Mode mode, const lbupload::request &req)
     emitLine(QStringLiteral("building: %1").arg(buildReq.sourceFile));
     emitLine(QStringLiteral("arch    : %1").arg(buildReq.arch));
 
-    if (mode == Mode::Upload)
-        setupClient();
+    if (mode == Mode::Upload) {
+        if (!m_clientSetup) {
+            setupClient();
+            m_clientSetup = true;
+        }
+        m_client->setQueryString({LBclient::KeyGetplace});
+        m_client->setAlglbplace();
+    }
 
     m_builder = new lbbuild(this);
     connect(m_builder, &lbbuild::outputLine, this, &lbupload::onBuilderOutput);
@@ -136,7 +267,6 @@ void lbupload::finish(int code, const QString &message)
 {
     if (m_done)
         return;
-    m_done = true;
 
     if (!message.isEmpty())
         emitLine(message);
@@ -146,15 +276,33 @@ void lbupload::finish(int code, const QString &message)
         m_builder->deleteLater();
         m_builder = nullptr;
     }
+    if (m_yaml) {
+        m_yaml->deleteLater();
+        m_yaml = nullptr;
+    }
+
+    if (m_batchMode && code == 0 && !m_batchQueue.isEmpty()) {
+        startNextBatch();
+        return;
+    }
+
+    m_done = true;
+
+    if (m_batchMode) {
+        if (code == 0)
+            emitLine(QStringLiteral("uploadall: completed %1 program(s)").arg(m_batchTotal));
+        else if (m_batchIndex > 0)
+            emitLine(QStringLiteral("uploadall: stopped at prog%1 (error code %2)")
+                         .arg(m_prog)
+                         .arg(code));
+    }
+
     if (m_client) {
         m_client->disconnect(this);
         m_client->deleteLater();
         m_client = nullptr;
     }
-    if (m_yaml) {
-        m_yaml->deleteLater();
-        m_yaml = nullptr;
-    }
+    m_clientSetup = false;
 
     emit finished(code);
 }

@@ -932,13 +932,15 @@ QMap<quint32, QList<lbyaml::tasks>> lbyaml::getTasks()
                 if (!progEntry.first.IsScalar() || !progEntry.second.IsMap())
                     continue;
                 const QString progKey = QString::fromStdString(progEntry.first.Scalar()).trimmed();
-                if (!parseTaskProgKey(progKey, nullptr))
+                quint32 progNum = 0;
+                if (!parseTaskProgKey(progKey, &progNum))
                     continue;
 
                 const YAML::Node prog = progEntry.second;
                 tasks info;
                 info.period = period;
                 info.maxrun = maxrun;
+                info.prg.num = progNum;
                 info.prg.enable = parseYamlBool(prog["enable"], false);
                 info.prg.path = resolveProgFilePath(progPath, yamlScalar(prog["file"]));
                 result[taskNum].append(info);

@@ -1,6 +1,7 @@
 #ifndef LBUPLOAD_H
 #define LBUPLOAD_H
 
+#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -16,7 +17,8 @@ class LBMBC_EXPORT lbupload : public QObject
 public:
     enum class Mode {
         Build,
-        Upload
+        Upload,
+        UploadAll
     };
 
     struct request {
@@ -62,11 +64,20 @@ private slots:
 
 private:
     bool resolveRequest(const request &req, lbbuild::request *out, QString *error);
+    bool prepareBatch(const request &req);
+    void startNextBatch();
+    void beginProgram(Mode mode, const request &req);
     void setupClient();
     void finish(int code, const QString &message = QString());
     void emitLine(const QString &line);
 
     Mode m_mode = Mode::Build;
+    bool m_batchMode = false;
+    bool m_clientSetup = false;
+    request m_batchRequest;
+    QList<quint32> m_batchQueue;
+    int m_batchIndex = 0;
+    int m_batchTotal = 0;
     lbbuild *m_builder = nullptr;
     LBclient *m_client = nullptr;
     lbyaml *m_yaml = nullptr;

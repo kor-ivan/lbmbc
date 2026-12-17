@@ -61,6 +61,7 @@ private:
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);
     void handleToolchain(const QCommandLineParser &parser, const QStringList &args);
     void handleBuildUpload(const QCommandLineParser &parser, const QStringList &args, bool upload);
+    void handleUploadAll(const QCommandLineParser &parser, const QStringList &args);
     void handleYamlTest(const QCommandLineParser &parser);
     void finishToolchainProgress();
 

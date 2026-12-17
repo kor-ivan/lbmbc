@@ -66,6 +66,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install [--from <path>|--url <url>] [--keep-archive], path, remove");
     parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
     parser.addPositionalArgument("upload", "Compile and upload a C program to Logic Box PLC");
+    parser.addPositionalArgument("uploadall", "Compile and upload all YAML programs for the host sequentially (--prog N/N/... selects specific programs)");
 
     QCommandLineOption hostOption({{"i","ip"},"IP address or host Modbus slave (Default: 127.0.0.1:502)","host:port",DefaultHost});
     parser.addOption(hostOption);
@@ -106,7 +107,7 @@ void lbconsole::implement()
                                          "Debug bitmask: 1=text response, 2=hex response, 4=json diagnostics, 8=full statistics (Default: 1)",
                                          "mask");
     parser.addOption(lbDebugMaskOption);
-    QCommandLineOption lbProgOption("prog", "Logic Box program number", "num");
+    QCommandLineOption lbProgOption("prog", "Logic Box program number; for uploadall: slash-separated list of programs (N/N/...)", "num[/num...]");
     parser.addOption(lbProgOption);
     QCommandLineOption tcFromOption("from", "Install the toolchain from a local archive", "path");
     parser.addOption(tcFromOption);
@@ -147,6 +148,8 @@ void lbconsole::implement()
             handleBuildUpload(parser, posArguments, false);
         }else if (posArguments.first() == QLatin1String("upload")){
             handleBuildUpload(parser, posArguments, true);
+        }else if (posArguments.first() == QLatin1String("uploadall")){
+            handleUploadAll(parser, posArguments);
         }else if (parser.positionalArguments().contains("discover")){
             discover *lbd = new discover(this);
             connect(lbd, &discover::discoverCompleted, this,
@@ -602,7 +605,7 @@ void lbconsole::printTasks(const QMap<quint32, QList<lbyaml::tasks>> &tasks, con
             const bool lastProg = (i == list.size() - 1);
             const lbyaml::tasks &task = list.at(i);
             out += taskPrefix + (lastProg ? lastBranch : branch)
-                   + QStringLiteral("prog #%1\n").arg(i + 1);
+                   + QStringLiteral("prog%1\n").arg(task.prg.num);
             const QString progPrefix = taskPrefix + (lastProg ? space : vertical);
             out += progPrefix + branch + QStringLiteral("enable: %1\n")
                                     .arg(task.prg.enable ? QStringLiteral("y") : QStringLiteral("n"));
@@ -946,6 +949,43 @@ void lbconsole::handleBuildUpload(const QCommandLineParser &parser,
             });
 
     up->run(upload ? lbupload::Mode::Upload : lbupload::Mode::Build, req);
+}
+
+void lbconsole::handleUploadAll(const QCommandLineParser &parser, const QStringList &args)
+{
+    if (args.size() > 1 || !parser.isSet("host")) {
+        qDebug().noquote()
+            << QStringLiteral("usage: lbmbc uploadall --host NAME [--prog N[/N...]]"
+                              " [--arch ARCH] [--prog-path DIR] [--yaml conf.yml]"
+                              " [--build-dir DIR] [--keep-build-dir]");
+        exitCode = 1;
+        emit lbQuit();
+        return;
+    }
+
+    lbupload::request req;
+    req.arch = parser.isSet("arch") ? parser.value("arch") : QString();
+    req.progPath = parser.isSet("prog-path") ? parser.value("prog-path") : QString();
+    req.toolchainDir = parser.isSet("toolchain-dir") ? parser.value("toolchain-dir") : QString();
+    req.buildDir = parser.isSet("build-dir") ? parser.value("build-dir") : QString();
+    req.keepBuildDir = parser.isSet("keep-build-dir");
+    req.prog = parser.isSet("prog") ? parser.value("prog") : QString();
+    req.yamlFile = parser.value("yaml");
+    req.yamlHost = parser.value("host");
+
+    auto *up = new lbupload(this);
+    setlbAddr(parser, up->getLBclient());
+
+    connect(up, &lbupload::outputLine, this,
+            [](const QString &line) { qDebug().noquote() << line; });
+    connect(up, &lbupload::finished, this,
+            [this, up](int code) {
+                up->deleteLater();
+                exitCode = code;
+                emit lbQuit();
+            });
+
+    up->run(lbupload::Mode::UploadAll, req);
 }
 
 void lbconsole::printOta(const QString &lbhost, const QStringList &result, const QString &message, const QModbusDevice::Error error)

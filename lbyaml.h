@@ -80,6 +80,7 @@ public:
     bool getRtuSettings(int &addr, int &baudRate, int &dataBits, int &parity, int &stopBits,
                         const QString &slot = QStringLiteral("slot-1"));
     struct progstr {
+        quint32 num = 0;
         bool enable = false;
         QString path = {};
     };
