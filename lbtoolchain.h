@@ -134,7 +134,7 @@ private:
 
     QString m_dir;
     QString m_tmp;
-    QString m_zip;
+    QString m_cachedArchive;
     QString m_archive;
     bool    m_downloaded = false;
     bool    m_processReported = false;

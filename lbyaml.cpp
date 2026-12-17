@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <iostream>
+#include <sstream>
 #include <QFile>
 #include <cmath>
 #include <limits>

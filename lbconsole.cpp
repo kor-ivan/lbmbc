@@ -4,7 +4,9 @@
 #include "lbprocess.h"
 #include "lbtoolchain.h"
 #include "lbupload.h"
+#include <algorithm>
 #include <cstdio>
+#include <iomanip>
 #include <iostream>
 #include "mbclient.h"
 #include <QSerialPort>

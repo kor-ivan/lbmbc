@@ -11,6 +11,7 @@
 #include <QTimer>
 #include "lbyaml.h"
 #include <QFile>
+#include <initializer_list>
 #include "lbmbc_global.h"
 #include "firmwarepackage.h"
 #include "lbbuild.h"

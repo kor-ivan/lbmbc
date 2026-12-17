@@ -1,6 +1,8 @@
 #include "discover.h"
 #include <QSerialPort>
 
+#include <algorithm>
+
 discover::discover(QObject *parent)
     : QObject{parent}
 {

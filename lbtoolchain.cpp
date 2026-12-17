@@ -22,9 +22,22 @@ namespace {
 
 // --- закреплённая версия ------------------------------------------------
 
+// Ключ платформы в секции "platforms" файла toolchain.json.
+QString platformKey()
+{
+#ifdef Q_OS_WIN
+    return QStringLiteral("win64");
+#elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
+    return QStringLiteral("linux-x86_64");
+#else
+    return QString();
+#endif
+}
+
 struct ToolchainConfig {
     QString url;
     QString sha256;
+    QString archiveExt;
     QString version;
     QString rootDir;
     QString gccNeed;
@@ -45,13 +58,21 @@ ToolchainConfig loadToolchainConfig()
         return config;
 
     const QJsonObject obj = doc.object();
-    config.url = obj.value(QStringLiteral("url")).toString();
-    config.sha256 = obj.value(QStringLiteral("sha256")).toString();
     config.version = obj.value(QStringLiteral("version")).toString();
     config.rootDir = obj.value(QStringLiteral("rootDir")).toString();
     config.gccNeed = obj.value(QStringLiteral("gccNeed")).toString();
-    config.archiveSize = static_cast<qint64>(obj.value(QStringLiteral("archiveSize")).toDouble());
-    config.unpackedSize = static_cast<qint64>(obj.value(QStringLiteral("unpackedSize")).toDouble());
+
+    const QString platform = platformKey();
+    if (platform.isEmpty())
+        return config;
+
+    const QJsonObject p = obj.value(QStringLiteral("platforms")).toObject()
+                             .value(platform).toObject();
+    config.url = p.value(QStringLiteral("url")).toString();
+    config.sha256 = p.value(QStringLiteral("sha256")).toString();
+    config.archiveExt = p.value(QStringLiteral("archiveExt")).toString();
+    config.archiveSize = static_cast<qint64>(p.value(QStringLiteral("archiveSize")).toDouble());
+    config.unpackedSize = static_cast<qint64>(p.value(QStringLiteral("unpackedSize")).toDouble());
     return config;
 }
 
@@ -109,6 +130,25 @@ QString normalizeBin(const QString &dir)
     return QString();
 }
 
+// Аргументы tar для распаковки архива по расширению.
+// Windows-архив (.zip) распаковывает bsdtar, Linux-архив (.tar.xz) — GNU tar.
+QStringList unpackArgs(const QString &archive, const QString &target)
+{
+    const QString lower = archive.toLower();
+    QString flag = QStringLiteral("-xf");
+    if (lower.endsWith(QStringLiteral(".tar.xz")))
+        flag = QStringLiteral("-xJf");
+    else if (lower.endsWith(QStringLiteral(".tar.gz")))
+        flag = QStringLiteral("-xzf");
+    else if (lower.endsWith(QStringLiteral(".tar.bz2")))
+        flag = QStringLiteral("-xjf");
+
+    return {flag,
+            QDir::toNativeSeparators(archive),
+            QStringLiteral("-C"),
+            QDir::toNativeSeparators(target)};
+}
+
 } // namespace
 
 // --- жизненный цикл -----------------------------------------------------
@@ -138,7 +178,8 @@ QString lbtoolchain::gccNeed()  { return tc().gccNeed; }
 QString lbtoolchain::cacheRoot()
 {
     // AppConfigLocation с organizationName=LogicBox и applicationName=lbmbc
-    // даёт %LOCALAPPDATA%\LogicBox\lbmbc на Windows — рядом с настройками.
+    // даёт %LOCALAPPDATA%\LogicBox\lbmbc на Windows и
+    // ~/.config/LogicBox/lbmbc на Linux — рядом с настройками.
     QString base = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     if (base.isEmpty()) {
         base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
@@ -161,13 +202,14 @@ QString lbtoolchain::binDir()
 
 QString lbtoolchain::archivePath()
 {
-#ifdef Q_OS_WIN
-    const QString platform = QStringLiteral("win64");
-#else
-    const QString platform = QStringLiteral("linux-x86_64");
-#endif
+    const QString platform = platformKey();
+    QString ext = tc().archiveExt;
+    if (ext.isEmpty())
+        ext = QStringLiteral(".zip");
     return cacheRoot() + QLatin1Char('/') + tc().version
-           + QLatin1Char('-') + platform + QStringLiteral(".zip");
+           + QLatin1Char('-')
+           + (platform.isEmpty() ? QStringLiteral("unknown") : platform)
+           + ext;
 }
 
 QString lbtoolchain::gccPath(const QString &bin, const QString &arch)
@@ -246,22 +288,27 @@ void lbtoolchain::install(const lbtoolchain::request &req)
         return;
     }
 
-#ifndef Q_OS_WIN
-    QTimer::singleShot(0, this, [this]() {
-        emit isInstallFinished(false,
-            QStringLiteral("toolchain install is implemented for Windows only"));
-    });
-    return;
-#else
+    const QString platform = platformKey();
+    if (platform.isEmpty() || tc().url.isEmpty()) {
+        QTimer::singleShot(0, this, [this, platform]() {
+            emit isInstallFinished(false,
+                platform.isEmpty()
+                    ? QStringLiteral("toolchain install is not supported on this platform")
+                    : QStringLiteral("toolchain config has no entry for platform %1")
+                          .arg(platform));
+        });
+        return;
+    }
+
     m_request         = req;
     m_operation       = Operation::Install;
     m_step            = ProcessStep::None;
     m_downloaded      = false;
     m_processReported = false;
 
-    m_dir = installDir();
-    m_tmp = m_dir + QStringLiteral(".tmp");
-    m_zip = archivePath();
+    m_dir           = installDir();
+    m_tmp           = m_dir + QStringLiteral(".tmp");
+    m_cachedArchive = archivePath();
 
     emit stageChanged(Stage::Checking);
 
@@ -294,10 +341,10 @@ void lbtoolchain::install(const lbtoolchain::request &req)
 
     // остатки прошлой попытки; источник --from не трогаем
     QDir(m_tmp).removeRecursively();
-    QFile::remove(m_zip + QStringLiteral(".part"));
+    QFile::remove(m_cachedArchive + QStringLiteral(".part"));
 
     if (req.fromFile.isEmpty()) {
-        QFile::remove(m_zip);
+        QFile::remove(m_cachedArchive);
         startDownload();
         return;
     }
@@ -309,7 +356,6 @@ void lbtoolchain::install(const lbtoolchain::request &req)
     }
 
     startLocalHash();
-#endif
 }
 
 void lbtoolchain::startDownload()
@@ -322,7 +368,7 @@ void lbtoolchain::startDownload()
         m_hash = new QCryptographicHash(QCryptographicHash::Sha256);
     m_hash->reset();
 
-    m_archive = m_zip + QStringLiteral(".part");
+    m_archive = m_cachedArchive + QStringLiteral(".part");
     m_downloadFile = new QFile(m_archive);
     if (!m_downloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         const QString msg = QStringLiteral("cannot create %1: %2")
@@ -484,10 +530,7 @@ void lbtoolchain::startUnpacking()
 
     startProcess(ProcessStep::Unpack,
                  QStringLiteral("tar"),
-                 {QStringLiteral("-xf"),
-                  QDir::toNativeSeparators(m_archive),
-                  QStringLiteral("-C"),
-                  QDir::toNativeSeparators(m_tmp)});
+                 unpackArgs(m_archive, m_tmp));
 }
 
 void lbtoolchain::startProcess(ProcessStep step, const QString &program,
@@ -624,6 +667,7 @@ void lbtoolchain::commitInstall()
 
     QJsonObject mark;
     mark.insert(QStringLiteral("version"), tc().version);
+    mark.insert(QStringLiteral("platform"), platformKey());
     mark.insert(QStringLiteral("sha256"), tc().sha256);
     mark.insert(QStringLiteral("gcc"), tc().gccNeed);
     mark.insert(QStringLiteral("installedAt"),
@@ -646,11 +690,11 @@ void lbtoolchain::commitInstall()
     // архив больше не нужен
     if (m_request.keepArchive) {
         if (m_downloaded)
-            QFile::rename(m_archive, m_zip);
+            QFile::rename(m_archive, m_cachedArchive);
     } else {
         if (m_downloaded)
             QFile::remove(m_archive);
-        QFile::remove(m_zip);
+        QFile::remove(m_cachedArchive);
     }
 
     finishInstall(true, QString());
@@ -697,8 +741,8 @@ void lbtoolchain::cleanInstallArtifacts()
         if (!m_archive.isEmpty())
             QFile::remove(m_archive);
         m_downloaded = false;
-    } else if (!m_zip.isEmpty()) {
-        QFile::remove(m_zip + QStringLiteral(".part"));
+    } else if (!m_cachedArchive.isEmpty()) {
+        QFile::remove(m_cachedArchive + QStringLiteral(".part"));
     }
 
     m_step = ProcessStep::None;
