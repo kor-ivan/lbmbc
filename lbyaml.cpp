@@ -5,8 +5,11 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <iostream>
 #include <QFile>
+#include <cmath>
+#include <limits>
 
 const QString lbyaml::NoError = "No error";
 
@@ -29,6 +32,116 @@ QString yamlScalar(const YAML::Node &node)
     if (!node || !node.IsScalar())
         return QString();
     return QString::fromStdString(node.Scalar()).trimmed();
+}
+
+bool parseYamlBool(const YAML::Node &node, bool defaultValue = false)
+{
+    const QString value = yamlScalar(node).toLower();
+    if (value.isEmpty())
+        return defaultValue;
+    return value == QLatin1String("y")
+           || value == QLatin1String("yes")
+           || value == QLatin1String("true")
+           || value == QLatin1String("1")
+           || value == QLatin1String("on")
+           || value == QLatin1String("enable")
+           || value == QLatin1String("enabled");
+}
+
+quint32 parseDurationMs(const YAML::Node &node)
+{
+    const QString text = yamlScalar(node);
+    if (text.isEmpty())
+        return 0;
+
+    static const QRegularExpression re(
+        QStringLiteral("^([0-9]+(?:[.,][0-9]+)?)\\s*([a-zA-Z\\x{00B5}]*)$"));
+    const QRegularExpressionMatch match = re.match(text);
+    if (!match.hasMatch())
+        return 0;
+
+    QString number = match.captured(1);
+    number.replace(QLatin1Char(','), QLatin1Char('.'));
+    bool ok = false;
+    const double value = number.toDouble(&ok);
+    if (!ok || value < 0.0)
+        return 0;
+
+    const QString unit = match.captured(2).toLower();
+    double factor = 1.0;
+    if (unit.isEmpty() || unit == QLatin1String("ms"))
+        factor = 1.0;
+    else if (unit == QLatin1String("us") || unit == QStringLiteral("\u00b5s"))
+        factor = 0.001;
+    else if (unit == QLatin1String("ns"))
+        factor = 0.000001;
+    else if (unit == QLatin1String("s") || unit == QLatin1String("sec"))
+        factor = 1000.0;
+    else if (unit == QLatin1String("m") || unit == QLatin1String("min"))
+        factor = 60000.0;
+    else
+        return 0;
+
+    const double ms = value * factor;
+    if (ms <= 0.0)
+        return 0;
+    const double rounded = std::round(ms);
+    const double maxValue = static_cast<double>(std::numeric_limits<quint32>::max());
+    if (rounded >= maxValue)
+        return std::numeric_limits<quint32>::max();
+    return static_cast<quint32>(rounded);
+}
+
+bool parseTaskProgKey(const QString &key, quint32 *num)
+{
+    static const QRegularExpression re(QStringLiteral("^prog([0-9]+)$"));
+    const QRegularExpressionMatch match = re.match(key);
+    if (!match.hasMatch())
+        return false;
+    bool ok = false;
+    const uint value = match.captured(1).toUInt(&ok);
+    if (!ok)
+        return false;
+    if (num)
+        *num = value;
+    return true;
+}
+
+bool parseTaskNumber(const QString &key, quint32 *num)
+{
+    if (key == QLatin1String("on_stop")) {
+        if (num)
+            *num = lbyaml::OnStopTaskKey;
+        return true;
+    }
+    static const QRegularExpression re(QStringLiteral("^task([0-9]+)$"));
+    const QRegularExpressionMatch match = re.match(key);
+    if (!match.hasMatch())
+        return false;
+    bool ok = false;
+    const uint value = match.captured(1).toUInt(&ok);
+    if (!ok)
+        return false;
+    if (num)
+        *num = value;
+    return true;
+}
+
+QString resolveProgFilePath(const QString &progPath, const QString &file)
+{
+    if (file.isEmpty())
+        return QString();
+    const QFileInfo info(file);
+    if (info.isAbsolute())
+        return QDir::cleanPath(info.absoluteFilePath());
+
+    QString base = progPath;
+    if (base.isEmpty())
+        base = QCoreApplication::applicationDirPath();
+    if (base.isEmpty())
+        base = QDir::currentPath();
+
+    return QDir::cleanPath(QDir(base).absoluteFilePath(file));
 }
 
 } // namespace
@@ -781,17 +894,63 @@ QString lbyaml::getProg(int num, QString *error) const
         return QString();
     }
 
-    const QFileInfo info(file);
-    if (info.isAbsolute())
-        return QDir::cleanPath(info.absoluteFilePath());
+    return resolveProgFilePath(progPath, file);
+}
 
-    QString base = progPath;
-    if (base.isEmpty())
-        base = QCoreApplication::applicationDirPath();
-    if (base.isEmpty())
-        base = QDir::currentPath();
+QMap<quint32, QList<lbyaml::tasks>> lbyaml::getTasks()
+{
+    QMap<quint32, QList<tasks>> result;
+    if (err != NoError) {
+        qDebug().noquote() << QStringLiteral("getTasks: %1").arg(err);
+        return result;
+    }
+    if (host.isEmpty()) {
+        qDebug().noquote() << QStringLiteral("getTasks: host is not set");
+        return result;
+    }
 
-    return QDir::cleanPath(QDir(base).absoluteFilePath(file));
+    try {
+        const YAML::Node plc = config[host.toStdString()];
+        if (!plc || !plc.IsMap()) {
+            qDebug().noquote() << QStringLiteral("getTasks: host not found: %1").arg(host);
+            return result;
+        }
+
+        for (const auto &entry : plc) {
+            if (!entry.first.IsScalar() || !entry.second.IsMap())
+                continue;
+            const QString taskKey = QString::fromStdString(entry.first.Scalar()).trimmed();
+            quint32 taskNum = 0;
+            if (!parseTaskNumber(taskKey, &taskNum))
+                continue;
+
+            const YAML::Node task = entry.second;
+            const quint32 period = parseDurationMs(task["period"]);
+            const quint32 maxrun = parseDurationMs(task["maxrun"]);
+
+            for (const auto &progEntry : task) {
+                if (!progEntry.first.IsScalar() || !progEntry.second.IsMap())
+                    continue;
+                const QString progKey = QString::fromStdString(progEntry.first.Scalar()).trimmed();
+                if (!parseTaskProgKey(progKey, nullptr))
+                    continue;
+
+                const YAML::Node prog = progEntry.second;
+                tasks info;
+                info.period = period;
+                info.maxrun = maxrun;
+                info.prg.enable = parseYamlBool(prog["enable"], false);
+                info.prg.path = resolveProgFilePath(progPath, yamlScalar(prog["file"]));
+                result[taskNum].append(info);
+            }
+        }
+    } catch (const YAML::Exception &e) {
+        qDebug().noquote() << QStringLiteral("getTasks: %1")
+                                  .arg(QString::fromUtf8(e.what()));
+        return {};
+    }
+
+    return result;
 }
 
 void lbyaml::setlbhost(QString h)

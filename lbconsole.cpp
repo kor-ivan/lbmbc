@@ -61,6 +61,7 @@ void lbconsole::implement()
     parser.addPositionalArgument("scan", "Reads the configuration of all PLC modules, need --ip or --host or --mac option");
     parser.addPositionalArgument("gethosts", "Outputs all PLC names and mac addresses specified in the Yaml file options --yaml");
     parser.addPositionalArgument("getvar", "Provides an analysis of Yaml variables in the host specified in the --host option");
+    parser.addPositionalArgument("gettasks", "Outputs tasks/programs from Yaml for the host specified in the --host option");
     parser.addPositionalArgument("test", "YAML test: test --host NAME --prog N [--prog-path DIR] [--yaml conf.yml]");
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install [--from <path>|--url <url>] [--keep-archive], path, remove");
     parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
@@ -307,7 +308,8 @@ void lbconsole::implement()
             else if (parser.positionalArguments().contains("restartall"))
                 lbproc->run(lbprocess::restartall);   
         }
-        else if (parser.positionalArguments().contains("gethosts") || parser.positionalArguments().contains("getvar")){
+        else if (parser.positionalArguments().contains("gethosts") || parser.positionalArguments().contains("getvar")
+                 || parser.positionalArguments().contains("gettasks")){
             lbyaml *y = new lbyaml(parser.value(lbYamlConfOption));
             if (parser.positionalArguments().contains("gethosts")){
                 printlbHostMmap(y->getallhost());
@@ -317,6 +319,10 @@ void lbconsole::implement()
                 if (parser.isSet(lbYamlExtVar))
                     printlbVarMap(y->getLbVarMap());
                 printStatstr(statstr, *y);
+            }else if (parser.positionalArguments().contains("gettasks")){
+                y->setProgPath(parser.value(progPathOption));
+                y->setlbhost(parser.value(lbhostOption));
+                printTasks(y->getTasks(), parser.value(lbhostOption));
             }
             delete y;
             emit lbQuit();
@@ -552,6 +558,61 @@ void lbconsole::printlbVarMap(const QMap<QString, lbyaml::lbvar> &lbVarMap)
     }
 
     qDebug().noquote() << (QString("\n") + table);
+}
+
+void lbconsole::printTasks(const QMap<quint32, QList<lbyaml::tasks>> &tasks, const QString &host)
+{
+    if (tasks.isEmpty()) {
+        qDebug().noquote() << QStringLiteral("No tasks found");
+        return;
+    }
+
+    const QString branch = QStringLiteral("+-- ");
+    const QString lastBranch = QStringLiteral("`-- ");
+    const QString vertical = QStringLiteral("|   ");
+    const QString space = QStringLiteral("    ");
+
+    QString out = QStringLiteral("Tasks for host '%1':\n").arg(host);
+    auto keyIt = tasks.cbegin();
+    while (keyIt != tasks.cend()) {
+        auto nextIt = keyIt;
+        ++nextIt;
+        const bool lastKey = (nextIt == tasks.cend());
+        const QList<lbyaml::tasks> &list = keyIt.value();
+
+        const QString taskName = (keyIt.key() == lbyaml::OnStopTaskKey)
+                                     ? QStringLiteral("on_stop")
+                                     : QStringLiteral("task%1").arg(keyIt.key());
+        out += (lastKey ? lastBranch : branch) + taskName + QLatin1Char('\n');
+        const QString taskPrefix = lastKey ? space : vertical;
+
+        if (list.isEmpty()) {
+            const lbyaml::tasks emptyTask;
+            out += taskPrefix + branch + QStringLiteral("period: %1 ms\n").arg(emptyTask.period);
+            out += taskPrefix + lastBranch + QStringLiteral("maxrun: %1 ms\n").arg(emptyTask.maxrun);
+            ++keyIt;
+            continue;
+        }
+
+        const lbyaml::tasks &first = list.first();
+        out += taskPrefix + branch + QStringLiteral("period: %1 ms\n").arg(first.period);
+        out += taskPrefix + branch + QStringLiteral("maxrun: %1 ms\n").arg(first.maxrun);
+
+        for (int i = 0; i < list.size(); ++i) {
+            const bool lastProg = (i == list.size() - 1);
+            const lbyaml::tasks &task = list.at(i);
+            out += taskPrefix + (lastProg ? lastBranch : branch)
+                   + QStringLiteral("prog #%1\n").arg(i + 1);
+            const QString progPrefix = taskPrefix + (lastProg ? space : vertical);
+            out += progPrefix + branch + QStringLiteral("enable: %1\n")
+                                    .arg(task.prg.enable ? QStringLiteral("y") : QStringLiteral("n"));
+            out += progPrefix + lastBranch + QStringLiteral("path: %1\n").arg(task.prg.path);
+        }
+        ++keyIt;
+    }
+
+    out.chop(1);
+    qDebug().noquote() << out;
 }
 
 QStringList lbconsole::wrapText(QString text, int width)

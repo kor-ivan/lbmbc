@@ -55,6 +55,7 @@ private:
     void printStatstr(const lbyaml::lbvarstat &statstr, lbyaml &yaml);
     void printlbHostMmap(const QMultiMap<QString, QString> &lbHostMmap);
     void printlbVarMap(const QMap<QString, lbyaml::lbvar> &lbVarMap);
+    void printTasks(const QMap<quint32, QList<lbyaml::tasks>> &tasks, const QString &host);
     QStringList wrapText(QString text, int width);
     QString formatList(const QList<QStringList> &list);
     bool parseSerialArgs(const QCommandLineParser &parser, QString &portName, int &addr, QStringList &parts, bool missBound = false);

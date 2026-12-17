@@ -79,6 +79,21 @@ public:
     void setConfig(const QString filename, YamlMode mode = file);
     bool getRtuSettings(int &addr, int &baudRate, int &dataBits, int &parity, int &stopBits,
                         const QString &slot = QStringLiteral("slot-1"));
+    struct progstr {
+        bool enable = false;
+        QString path = {};
+    };
+
+    struct tasks {
+        quint32 period = 0;
+        quint32 maxrun = 0;
+        progstr prg;
+    };
+
+    // Ключ — номер задачи taskN; для on_stop используется OnStopTaskKey.
+    // Значения — программы, описанные в задаче.
+    static constexpr quint32 OnStopTaskKey = 0xFFFFFFFFu;
+    QMap<quint32, QList<tasks>> getTasks();
 
 private:
     static YAML::Node JsonToYaml(QJsonObject qjo, int level=0,
