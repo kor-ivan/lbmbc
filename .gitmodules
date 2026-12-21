@@ -4,3 +4,6 @@
 [submodule "external/xz"]
 	path = external/xz
 	url = https://github.com/kor-ivan/xz.git
+[submodule "external/matiec"]
+	path = external/matiec
+	url = https://github.com/it-npc/matiec.git

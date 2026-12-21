@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(lbmbc
-    VERSION 0.2.3
+    VERSION 0.3.0
     LANGUAGES CXX)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -15,25 +15,39 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # --- 3. Поиск зависимостей ---
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Network SerialBus Concurrent)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Network SerialBus SerialPort Concurrent)
+
+# --- 3.1. Host-инструмент matiec (iec2c) ---
+# Windows: полноценная сборка с WinFlexBison из FetchContent.
+# Linux: прототип через системные bison/flex (см. cmake/matiec/CMakeLists.txt).
+add_subdirectory(cmake/matiec "${CMAKE_BINARY_DIR}/matiec")
 
 
 # --- 4. Создание БИБЛИОТЕКИ (lbmbc_lib) ---
 # Теперь вся логика здесь
 add_library(lbmbc_lib SHARED
-  mbclient.h mbclient.cpp
-  lbclient.h lbclient.cpp
-  lbmodbusclient.h lbmodbusclient.cpp
-  lbyaml.h lbyaml.cpp
-  qtyaml.cpp
-  icmp6scanner.h icmp6scanner.cpp
-  discover.h discover.cpp
-  lbconsole.h lbconsole.cpp
-  lbprocess.h lbprocess.cpp
-  version.h.in
-  lbmbc_global.h
-  firmwarepackage.h firmwarepackage.cpp
-  GenerateVersion.cmake
+  src/mbclient.h src/mbclient.cpp
+  src/lbclient.h src/lbclient.cpp
+  src/lbmodbusclient.h src/lbmodbusclient.cpp
+  src/lbyaml.h src/lbyaml.cpp
+  src/qtyaml.cpp
+  src/icmp6scanner.h src/icmp6scanner.cpp
+  src/discover.h src/discover.cpp
+  src/lbconsole.h src/lbconsole.cpp
+  src/lbprocess.h src/lbprocess.cpp
+  src/lbtoolchain.h src/lbtoolchain.cpp
+  resources/lbtoolchain.qrc
+  src/lbbuild.h src/lbbuild.cpp resources/lbbuild.qrc
+  src/lbstbuild.h src/lbstbuild.cpp resources/lbstbuild.qrc
+  cmake/version.h.in
+  src/lbmbc_global.h
+  src/firmwarepackage.h src/firmwarepackage.cpp
+  cmake/GenerateVersion.cmake
+  src/lbupload.h src/lbupload.cpp
+)
+add_dependencies(lbmbc_lib iec2c)
+target_compile_definitions(lbmbc_lib PRIVATE
+    LBMBC_IEC2C_PATH=$<TARGET_FILE:iec2c>
 )
 add_subdirectory(external/yaml-cpp)
 target_link_libraries(lbmbc_lib PUBLIC yaml-cpp::yaml-cpp)
@@ -72,7 +86,7 @@ set_target_properties(lbmbc_lib PROPERTIES
 
 # Пробрасываем пути к заголовкам (включая сгенерированный version.h)
 target_include_directories(lbmbc_lib PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 
@@ -83,6 +97,7 @@ target_link_libraries(lbmbc_lib PUBLIC
     Qt${QT_VERSION_MAJOR}::Core
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::SerialBus
+    Qt${QT_VERSION_MAJOR}::SerialPort
     Qt${QT_VERSION_MAJOR}::Concurrent
     yaml-cpp::yaml-cpp
 )
@@ -90,7 +105,7 @@ target_link_libraries(lbmbc_lib PUBLIC
 # === АВТО-ВЕРСИЯ: Создаем таргет для ежесборочной проверки Git и типа сборки ===
 add_custom_target(lbmbc_version_check ALL
     COMMAND ${CMAKE_COMMAND}
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/GenerateVersion.cmake"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateVersion.cmake"
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${PROJECT_VERSION}"
@@ -102,8 +117,24 @@ add_custom_target(lbmbc_version_check ALL
 # --- 5. Создание ИСПОЛНЯЕМОГО ФАЙЛА (lbmbc) ---
 # Собираем exe, если проект главный ИЛИ если родительский проект lbcfg разрешил сборку (не Debug)
 if(PROJECT_IS_TOP_LEVEL OR BUILD_LBMBC_EXE)
-    add_executable(lbmbc main.cpp)
+    add_executable(lbmbc src/main.cpp)
     target_link_libraries(lbmbc PRIVATE lbmbc_lib)
+
+    # Qt Creator задаёт QT_PLUGIN_PATH при запуске из IDE, но при запуске
+    # lbmbc.exe напрямую из каталога сборки Qt ищет плагины только рядом
+    # с исполняемым файлом. Копируем TLS-бэкенд, иначе не работает
+    # `lbmbc toolchain install` (QNetworkAccessManager).
+    if(WIN32 AND QT_VERSION_MAJOR EQUAL 6)
+        set(_qt_tls_plugins "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}/tls")
+        if(EXISTS "${_qt_tls_plugins}")
+            add_custom_command(TARGET lbmbc POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${_qt_tls_plugins}"
+                    "$<TARGET_FILE_DIR:lbmbc>/tls"
+                COMMENT "Copying Qt TLS plugins next to lbmbc.exe"
+                VERBATIM)
+        endif()
+    endif()
 
     # Страховка для Multi-config (Visual Studio/Xcode): отключаем сборку lbmbc при выборе Debug
     set_target_properties(lbmbc PROPERTIES
