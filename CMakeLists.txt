@@ -17,6 +17,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Network SerialBus SerialPort Concurrent)
 
+# --- 3.1. Host-инструмент matiec (iec2c) ---
+# Windows: полноценная сборка с WinFlexBison из FetchContent.
+# Linux: прототип через системные bison/flex (см. cmake/matiec/CMakeLists.txt).
+add_subdirectory(cmake/matiec "${CMAKE_BINARY_DIR}/matiec")
+
 
 # --- 4. Создание БИБЛИОТЕКИ (lbmbc_lib) ---
 # Теперь вся логика здесь
@@ -39,6 +44,7 @@ add_library(lbmbc_lib SHARED
   GenerateVersion.cmake
   lbupload.h lbupload.cpp
 )
+add_dependencies(lbmbc_lib iec2c)
 add_subdirectory(external/yaml-cpp)
 target_link_libraries(lbmbc_lib PUBLIC yaml-cpp::yaml-cpp)
 
