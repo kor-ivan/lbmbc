@@ -1,0 +1,40 @@
+<!DOCTYPE RCC>
+<!--
+  Runtime files for lbstbuild.
+
+  ST runtime glue and accessor.h are copied from the Logic Box repository
+  st/ directory (commit 036594a):
+    accessor.h
+    iec_glue.h
+
+  iec_std_*.h, iec_types*.h and lib/*.txt are copied from the pinned matiec
+  submodule commit 0833e9d (lib/C and lib). Do not replace the Logic Box
+  accessor.h with matiec/lib/C/accessor.h: the Logic Box version maps IEC
+  variables to the broker ABI.
+-->
+<RCC>
+  <qresource prefix="/lbst">
+    <file alias="include/accessor.h">resources/lbst/include/accessor.h</file>
+    <file alias="include/iec_glue.h">resources/lbst/include/iec_glue.h</file>
+    <file alias="include/iec_std_FB.h">resources/lbst/include/iec_std_FB.h</file>
+    <file alias="include/iec_std_FB_no_ENENO.h">resources/lbst/include/iec_std_FB_no_ENENO.h</file>
+    <file alias="include/iec_std_functions.h">resources/lbst/include/iec_std_functions.h</file>
+    <file alias="include/iec_std_lib.h">resources/lbst/include/iec_std_lib.h</file>
+    <file alias="include/iec_types.h">resources/lbst/include/iec_types.h</file>
+    <file alias="include/iec_types_all.h">resources/lbst/include/iec_types_all.h</file>
+    <file alias="lib/bistable.txt">resources/lbst/lib/bistable.txt</file>
+    <file alias="lib/counter.txt">resources/lbst/lib/counter.txt</file>
+    <file alias="lib/derivative_st.txt">resources/lbst/lib/derivative_st.txt</file>
+    <file alias="lib/edge_detection.txt">resources/lbst/lib/edge_detection.txt</file>
+    <file alias="lib/hysteresis_st.txt">resources/lbst/lib/hysteresis_st.txt</file>
+    <file alias="lib/ieclib.txt">resources/lbst/lib/ieclib.txt</file>
+    <file alias="lib/integral_st.txt">resources/lbst/lib/integral_st.txt</file>
+    <file alias="lib/pid_st.txt">resources/lbst/lib/pid_st.txt</file>
+    <file alias="lib/ramp_st.txt">resources/lbst/lib/ramp_st.txt</file>
+    <file alias="lib/rtc.txt">resources/lbst/lib/rtc.txt</file>
+    <file alias="lib/sema.txt">resources/lbst/lib/sema.txt</file>
+    <file alias="lib/standard_FB.txt">resources/lbst/lib/standard_FB.txt</file>
+    <file alias="lib/standard_functions.txt">resources/lbst/lib/standard_functions.txt</file>
+    <file alias="lib/timer.txt">resources/lbst/lib/timer.txt</file>
+  </qresource>
+</RCC>

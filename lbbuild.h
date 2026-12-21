@@ -47,6 +47,8 @@ public:
         QString toolchainDir;    // необязательный bin-каталог тулчейна
         QString buildDir;        // необязательный каталог сборки (должен быть пуст)
         bool    keepBuildDir = false; // не удалять временный каталог
+        QString headersSource;   // необязательный свой headers.c; пусто => встроенный C-заголовок
+        QStringList extraIncludeDirs; // дополнительные -I для компиляции
     };
 
     struct sizes {
@@ -122,7 +124,7 @@ private:
     };
 
     bool resolve(const request &req, QString *error);
-    bool writeInputs(QString *error);
+    bool writeInputs(const request &req, QString *error);
     bool writeLinkerScript(quint32 text, quint32 data, quint32 bss, QString *error);
     bool readSizes(sizes *out, QString *error);
     bool readImage(image *out, QString *error);

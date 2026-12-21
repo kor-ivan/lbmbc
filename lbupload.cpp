@@ -1,8 +1,10 @@
 #include "lbupload.h"
+#include "lbstbuild.h"
 
 #include "lbyaml.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSet>
 
 lbupload::lbupload(QObject *parent)
@@ -250,17 +252,39 @@ void lbupload::beginProgram(Mode mode, const lbupload::request &req)
         m_client->setAlglbplace();
     }
 
-    m_builder = new lbbuild(this);
-    connect(m_builder, &lbbuild::outputLine, this, &lbupload::onBuilderOutput);
-    connect(m_builder, &lbbuild::stageChanged, this, &lbupload::onStageChanged);
-    connect(m_builder, &lbbuild::isPrepareFinished, this, &lbupload::onPrepareFinished);
-    connect(m_builder, &lbbuild::isProbeFinished, this, &lbupload::onProbeFinished);
-    if (mode == Mode::Upload) {
-        connect(m_builder, &lbbuild::isLinkFinished,
-                this, &lbupload::onLinkFinished);
-    }
+    const QString suffix = QFileInfo(buildReq.sourceFile).suffix();
+    const bool useSt = req.st
+                       || suffix.compare(QLatin1String("st"),
+                                         Qt::CaseInsensitive) == 0;
 
-    m_builder->prepare(buildReq);
+    if (useSt) {
+        m_stBuilder = new lbstbuild(this);
+        connect(m_stBuilder, &lbstbuild::outputLine,
+                this, &lbupload::onBuilderOutput);
+        connect(m_stBuilder, &lbstbuild::stageChanged,
+                this, &lbupload::onStageChanged);
+        connect(m_stBuilder, &lbstbuild::isPrepareFinished,
+                this, &lbupload::onPrepareFinished);
+        connect(m_stBuilder, &lbstbuild::isProbeFinished,
+                this, &lbupload::onProbeFinished);
+        if (mode == Mode::Upload) {
+            connect(m_stBuilder, &lbstbuild::isLinkFinished,
+                    this, &lbupload::onLinkFinished);
+        }
+        m_stBuilder->prepare(buildReq);
+    } else {
+        m_builder = new lbbuild(this);
+        connect(m_builder, &lbbuild::outputLine, this, &lbupload::onBuilderOutput);
+        connect(m_builder, &lbbuild::stageChanged, this, &lbupload::onStageChanged);
+        connect(m_builder, &lbbuild::isPrepareFinished, this, &lbupload::onPrepareFinished);
+        connect(m_builder, &lbbuild::isProbeFinished, this, &lbupload::onProbeFinished);
+        if (mode == Mode::Upload) {
+            connect(m_builder, &lbbuild::isLinkFinished,
+                    this, &lbupload::onLinkFinished);
+        }
+
+        m_builder->prepare(buildReq);
+    }
 }
 
 void lbupload::finish(int code, const QString &message)
@@ -275,6 +299,11 @@ void lbupload::finish(int code, const QString &message)
         m_builder->disconnect(this);
         m_builder->deleteLater();
         m_builder = nullptr;
+    }
+    if (m_stBuilder) {
+        m_stBuilder->disconnect(this);
+        m_stBuilder->deleteLater();
+        m_stBuilder = nullptr;
     }
     if (m_yaml) {
         m_yaml->deleteLater();
@@ -314,6 +343,34 @@ void lbupload::onBuilderOutput(const QString &line)
     emitLine(line);
 }
 
+QString lbupload::builderBuildDir() const
+{
+    if (m_stBuilder)
+        return m_stBuilder->buildDir();
+    if (m_builder)
+        return m_builder->buildDir();
+    return QString();
+}
+
+void lbupload::probeBuilder()
+{
+    if (m_stBuilder)
+        m_stBuilder->probe();
+    else if (m_builder)
+        m_builder->probe();
+}
+
+void lbupload::linkBuilder(quint32 textAddr, quint32 dataAddr,
+                           quint32 bssAddr, quint32 textOffset,
+                           quint32 textExtra)
+{
+    if (m_stBuilder) {
+        m_stBuilder->link(textAddr, dataAddr, bssAddr, textOffset, textExtra);
+    } else if (m_builder) {
+        m_builder->link(textAddr, dataAddr, bssAddr, textOffset, textExtra);
+    }
+}
+
 void lbupload::onStageChanged(lbbuild::Stage stage)
 {
     if (m_done || stage == m_lastStage)
@@ -348,14 +405,14 @@ void lbupload::onPrepareFinished(bool ok, const QString &error)
     }
 
     if (m_showBuildDir)
-        emitLine(QStringLiteral("build   : %1").arg(m_builder->buildDir()));
+        emitLine(QStringLiteral("build   : %1").arg(builderBuildDir()));
 
     if (m_compileOnly) {
         finish(0);
         return;
     }
 
-    m_builder->probe();
+    probeBuilder();
 }
 
 void lbupload::onProbeFinished(bool ok, const lbbuild::sizes &sz, const QString &error)
@@ -417,7 +474,7 @@ void lbupload::onGetPlaceFinished(const LBclient::program &prg, const QString &m
                      .arg(QString::fromLatin1(prg.dataSha.toHex())));
 
     m_prg = prg;
-    m_builder->link(prg.text, prg.data, prg.bss, prg.textOffset, m_textExtra);
+    linkBuilder(prg.text, prg.data, prg.bss, prg.textOffset, m_textExtra);
 }
 
 void lbupload::onLinkFinished(bool ok, const lbbuild::image &img, const QString &error)

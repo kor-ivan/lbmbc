@@ -129,14 +129,14 @@ void lbbuild::prepare(const lbbuild::request &req)
         finishPrepare(false, error);
         return;
     }
-    if (!writeInputs(&error)) {
+    if (!writeInputs(req, &error)) {
         finishPrepare(false, error);
         return;
     }
 
     emit stageChanged(Stage::Compiling);
 
-    const QStringList cflags = {
+    QStringList cflags = {
         QStringLiteral("-I./include"),
         QStringLiteral("-g"),
         QStringLiteral("-Wall"),
@@ -148,6 +148,10 @@ void lbbuild::prepare(const lbbuild::request &req)
         QStringLiteral("-mauto-litpools"),
         QStringLiteral("-Wno-unused-function"),
     };
+    for (const QString &dir : req.extraIncludeDirs) {
+        if (!dir.isEmpty())
+            cflags << (QStringLiteral("-I") + dir);
+    }
     const QStringList removeSections = {
         QStringLiteral("--remove-section=.xt.lit"),
         QStringLiteral("--remove-section=.xt.prop"),
@@ -276,6 +280,11 @@ bool lbbuild::resolve(const request &req, QString *error)
         *error = QStringLiteral("expected a .c source file: %1").arg(req.sourceFile);
         return false;
     }
+    if (!req.headersSource.isEmpty()
+        && !QFileInfo(req.headersSource).isFile()) {
+        *error = QStringLiteral("headers source not found: %1").arg(req.headersSource);
+        return false;
+    }
 
     const QString arch =
         normalizeArch(req.arch.isEmpty() ? QStringLiteral("esp32s3") : req.arch);
@@ -337,7 +346,7 @@ bool lbbuild::resolve(const request &req, QString *error)
     return true;
 }
 
-bool lbbuild::writeInputs(QString *error)
+bool lbbuild::writeInputs(const request &req, QString *error)
 {
     const QString include = m_buildDir + QStringLiteral("/include");
     const QString src = m_buildDir + QStringLiteral("/src");
@@ -346,6 +355,12 @@ bool lbbuild::writeInputs(QString *error)
                      .arg(m_buildDir);
         return false;
     }
+
+    const QString headersSource = req.headersSource.isEmpty()
+                                      ? QStringLiteral(":/lbbuild/src/headers.c")
+                                      : req.headersSource;
+    if (!copyResource(headersSource, src + QStringLiteral("/headers.c"), error))
+        return false;
 
     struct file {
         const char *resource;
@@ -358,8 +373,6 @@ bool lbbuild::writeInputs(QString *error)
           include + QStringLiteral("/lbyield.h") },
         { ":/lbbuild/include/plcprog_c_glue.h",
           include + QStringLiteral("/plcprog_c_glue.h") },
-        { ":/lbbuild/src/headers.c",
-          src + QStringLiteral("/headers.c") },
         { ":/lbbuild/src/lbyield.c",
           src + QStringLiteral("/lbyield.c") },
     };

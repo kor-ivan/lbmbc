@@ -38,6 +38,7 @@ add_library(lbmbc_lib SHARED
   lbtoolchain.h lbtoolchain.cpp
   lbtoolchain.qrc
   lbbuild.h lbbuild.cpp lbbuild.qrc
+  lbstbuild.h lbstbuild.cpp lbstbuild.qrc
   version.h.in
   lbmbc_global.h
   firmwarepackage.h firmwarepackage.cpp
@@ -45,6 +46,9 @@ add_library(lbmbc_lib SHARED
   lbupload.h lbupload.cpp
 )
 add_dependencies(lbmbc_lib iec2c)
+target_compile_definitions(lbmbc_lib PRIVATE
+    LBMBC_IEC2C_PATH=$<TARGET_FILE:iec2c>
+)
 add_subdirectory(external/yaml-cpp)
 target_link_libraries(lbmbc_lib PUBLIC yaml-cpp::yaml-cpp)
 

@@ -4,7 +4,6 @@
 #include "lbprocess.h"
 #include "lbtoolchain.h"
 #include "lbupload.h"
-#include <algorithm>
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
@@ -13,6 +12,7 @@
 
 // #include "icmp6scanner.h"
 #ifdef Q_OS_LINUX
+#include <algorithm>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #elif defined(Q_OS_WIN)
@@ -66,8 +66,8 @@ void lbconsole::implement()
     parser.addPositionalArgument("gettasks", "Outputs tasks/programs from Yaml for the host specified in the --host option");
     parser.addPositionalArgument("test", "YAML test: test --host NAME --prog N [--prog-path DIR] [--yaml conf.yml]");
     parser.addPositionalArgument("toolchain", "Manage the xtensa-esp-elf toolchain: status, install [--from <path>|--url <url>] [--keep-archive], path, remove");
-    parser.addPositionalArgument("build", "Compile a C program for Logic Box PLC");
-    parser.addPositionalArgument("upload", "Compile and upload a C program to Logic Box PLC");
+    parser.addPositionalArgument("build", "Compile a C or ST program for Logic Box PLC (--st forces ST mode)");
+    parser.addPositionalArgument("upload", "Compile and upload a C or ST program to Logic Box PLC (--st forces ST mode)");
     parser.addPositionalArgument("uploadall", "Compile and upload all YAML programs for the host sequentially (--prog N/N/... selects specific programs)");
 
     QCommandLineOption hostOption({{"i","ip"},"IP address or host Modbus slave (Default: 127.0.0.1:502)","host:port",DefaultHost});
@@ -131,6 +131,9 @@ void lbconsole::implement()
     QCommandLineOption buildKeepOption("keep-build-dir",
                                        "Keep the temporary build directory");
     parser.addOption(buildKeepOption);
+    QCommandLineOption buildStOption("st",
+                                     "Treat the source as IEC 61131-3 Structured Text (ST) even without a .st extension");
+    parser.addOption(buildStOption);
     QCommandLineOption tcDirOption("toolchain-dir",
                                    "Use this xtensa-esp-elf bin directory instead of the managed cache",
                                    "dir");
@@ -913,10 +916,10 @@ void lbconsole::handleBuildUpload(const QCommandLineParser &parser,
     if (args.size() < 2 && !parser.isSet("host")) {
         qDebug().noquote()
             << (upload
-                    ? QStringLiteral("usage: lbmbc upload [file.c] [--prog N] [--arch ARCH]"
+                    ? QStringLiteral("usage: lbmbc upload [file.c|file.st] [--st] [--prog N] [--arch ARCH]"
                                      " [--prog-path DIR] [--yaml conf.yml] [--host NAME]"
                                      " [--build-dir DIR] [--keep-build-dir]")
-                    : QStringLiteral("usage: lbmbc build [file.c] [--prog N] [--arch ARCH]"
+                    : QStringLiteral("usage: lbmbc build [file.c|file.st] [--st] [--prog N] [--arch ARCH]"
                                      " [--prog-path DIR] [--yaml conf.yml] [--host NAME]"
                                      " [--build-dir DIR] [--compile-only] [--keep-build-dir]"));
         exitCode = 1;
@@ -933,6 +936,7 @@ void lbconsole::handleBuildUpload(const QCommandLineParser &parser,
     req.buildDir = parser.isSet("build-dir") ? parser.value("build-dir") : QString();
     req.keepBuildDir = parser.isSet("keep-build-dir");
     req.compileOnly = parser.isSet("compile-only");
+    req.st = parser.isSet("st");
     req.prog = parser.isSet("prog") ? parser.value("prog") : QString();
     req.yamlFile = parser.value("yaml");
     req.yamlHost = parser.isSet("host") ? parser.value("host") : QString();
@@ -958,7 +962,7 @@ void lbconsole::handleUploadAll(const QCommandLineParser &parser, const QStringL
     if (args.size() > 1 || !parser.isSet("host")) {
         qDebug().noquote()
             << QStringLiteral("usage: lbmbc uploadall --host NAME [--prog N[/N...]]"
-                              " [--arch ARCH] [--prog-path DIR] [--yaml conf.yml]"
+                              " [--arch ARCH] [--st] [--prog-path DIR] [--yaml conf.yml]"
                               " [--build-dir DIR] [--keep-build-dir]");
         exitCode = 1;
         emit lbQuit();
@@ -971,6 +975,7 @@ void lbconsole::handleUploadAll(const QCommandLineParser &parser, const QStringL
     req.toolchainDir = parser.isSet("toolchain-dir") ? parser.value("toolchain-dir") : QString();
     req.buildDir = parser.isSet("build-dir") ? parser.value("build-dir") : QString();
     req.keepBuildDir = parser.isSet("keep-build-dir");
+    req.st = parser.isSet("st");
     req.prog = parser.isSet("prog") ? parser.value("prog") : QString();
     req.yamlFile = parser.value("yaml");
     req.yamlHost = parser.value("host");

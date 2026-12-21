@@ -10,6 +10,7 @@
 #include "lbmbc_global.h"
 
 class lbyaml;
+class lbstbuild;
 
 class LBMBC_EXPORT lbupload : public QObject
 {
@@ -28,6 +29,7 @@ public:
         QString buildDir;
         bool    keepBuildDir = false;
         bool    compileOnly = false;
+        bool    st = false;      // force Structured Text mode regardless of extension
         QString prog;            // номер программы (текст из --prog), пустой — 0
         QString yamlFile;        // путь к conf.yml
         QString yamlHost;        // имя PLC в YAML
@@ -70,6 +72,11 @@ private:
     void setupClient();
     void finish(int code, const QString &message = QString());
     void emitLine(const QString &line);
+    QString builderBuildDir() const;
+    void probeBuilder();
+    void linkBuilder(quint32 textAddr, quint32 dataAddr,
+                     quint32 bssAddr, quint32 textOffset,
+                     quint32 textExtra);
 
     Mode m_mode = Mode::Build;
     bool m_batchMode = false;
@@ -79,6 +86,7 @@ private:
     int m_batchIndex = 0;
     int m_batchTotal = 0;
     lbbuild *m_builder = nullptr;
+    lbstbuild *m_stBuilder = nullptr;
     LBclient *m_client = nullptr;
     lbyaml *m_yaml = nullptr;
 
